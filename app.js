@@ -20,12 +20,24 @@ const state = {
     voices: []
 };
 
+// OCR Configuration
+const OCR_SCALE = 5;
+const OCR_ENGINE = "tesseract";
+const OCR_DEBUG = false;
+
 // DOM Elements
 const elements = {
     uploadArea: document.getElementById('uploadArea'),
     uploadButton: document.getElementById('uploadButton'),
     fileInput: document.getElementById('fileInput'),
     errorMessage: document.getElementById('errorMessage'),
+    loadingStatus: document.getElementById('loadingStatus'),
+    loadingSpinner: document.getElementById('loadingSpinner'),
+    loadingText: document.getElementById('loadingText'),
+    loadingProgress: document.getElementById('loadingProgress'),
+    loadingProgressFill: document.getElementById('loadingProgressFill'),
+    loadingProgressText: document.getElementById('loadingProgressText'),
+    loadingPercentage: document.getElementById('loadingPercentage'),
     reader: document.getElementById('reader'),
     pdfCanvas: document.getElementById('pdfCanvas'),
     prevPage: document.getElementById('prevPage'),
@@ -139,7 +151,10 @@ function processFile(file) {
 
 async function performOCR(page) {
 
-    const viewport = page.getViewport({ scale: 2 });
+    console.log("OCR Engine:", OCR_ENGINE);
+    console.log("OCR Scale:", OCR_SCALE);
+
+    const viewport = page.getViewport({ scale: OCR_SCALE });
 
     const canvas = document.createElement("canvas");
     const context = canvas.getContext("2d");
@@ -152,12 +167,123 @@ async function performOCR(page) {
         viewport: viewport
     }).promise;
 
+    // Multi-pass OCR with different preprocessing methods
+    const ocrResults = [];
+
+    // Pass 1: Original image
+    console.log("OCR Pass 1: Original image");
+    const originalResult = await runOCRWithCanvas(canvas.cloneNode(true), context, "Original");
+    ocrResults.push(originalResult);
+
+    // Pass 2: Thresholded image (180)
+    console.log("OCR Pass 2: Thresholded (180)");
+    const thresholdedCanvas180 = await applyThreshold(canvas.cloneNode(true), context, 180);
+    const thresholdedResult180 = await runOCRWithCanvas(thresholdedCanvas180, context, "Threshold 180");
+    ocrResults.push(thresholdedResult180);
+
+    // Pass 3: Thresholded image (140)
+    console.log("OCR Pass 3: Thresholded (140)");
+    const thresholdedCanvas140 = await applyThreshold(canvas.cloneNode(true), context, 140);
+    const thresholdedResult140 = await runOCRWithCanvas(thresholdedCanvas140, context, "Threshold 140");
+    ocrResults.push(thresholdedResult140);
+
+    // Pass 4: Thresholded image (220)
+    console.log("OCR Pass 4: Thresholded (220)");
+    const thresholdedCanvas220 = await applyThreshold(canvas.cloneNode(true), context, 220);
+    const thresholdedResult220 = await runOCRWithCanvas(thresholdedCanvas220, context, "Threshold 220");
+    ocrResults.push(thresholdedResult220);
+
+    // Pass 5: Grayscale image
+    console.log("OCR Pass 5: Grayscale");
+    const grayscaleCanvas = await applyGrayscale(canvas.cloneNode(true), context);
+    const grayscaleResult = await runOCRWithCanvas(grayscaleCanvas, context, "Grayscale");
+    ocrResults.push(grayscaleResult);
+
+    // Select best result based on confidence
+    const bestResult = ocrResults.reduce((best, current) => {
+        return current.confidence > best.confidence ? current : best;
+    });
+
+    console.log("OCR Quality Report:");
+    console.log(`OCR Winner: ${bestResult.method}`);
+    console.log(`OCR Confidence: ${bestResult.confidence.toFixed(2)}%`);
+    console.log(`OCR Extraction Time: ${bestResult.time}ms`);
+
+    if (OCR_DEBUG) {
+        console.log("All OCR Results:");
+        ocrResults.forEach(result => {
+            console.log(`  ${result.method}: ${result.confidence.toFixed(2)}% (${result.time}ms)`);
+        });
+    }
+
+    console.log("OCR completed successfully");
+
+    return bestResult.text;
+}
+
+async function runOCRWithCanvas(canvas, context, methodName) {
+    const startTime = performance.now();
+
     const result = await Tesseract.recognize(
         canvas,
         "eng+hin"
     );
 
-    return result.data.text;
+    const endTime = performance.now();
+    const extractionTime = endTime - startTime;
+
+    // Calculate average confidence
+    let totalConfidence = 0;
+    let confidenceCount = 0;
+
+    if (result.data && result.data.words) {
+        result.data.words.forEach(word => {
+            if (word.confidence !== undefined) {
+                totalConfidence += word.confidence;
+                confidenceCount++;
+            }
+        });
+    }
+
+    const avgConfidence = confidenceCount > 0 ? (totalConfidence / confidenceCount) : 0;
+
+    return {
+        text: result.data.text,
+        confidence: avgConfidence,
+        method: methodName,
+        time: extractionTime
+    };
+}
+
+async function applyThreshold(canvas, context, threshold) {
+    const ctx = canvas.getContext("2d");
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imageData.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+        const avg = (data[i] + data[i + 1] + data[i + 2]) / 3;
+        const value = avg > threshold ? 255 : 0;
+        data[i] = data[i + 1] = data[i + 2] = value;
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+    return canvas;
+}
+
+async function applyGrayscale(canvas, context) {
+    const ctx = canvas.getContext("2d");
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const data = imageData.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+        const avg = (data[i] + data[i + 1] + data[i + 2]) / 3;
+        data[i] = avg;
+        data[i + 1] = avg;
+        data[i + 2] = avg;
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+    return canvas;
 }
 
 function looksCorrupted(text) {
@@ -486,6 +612,47 @@ function rebuildTextLines(textContent) {
     return text;
 }
 
+function cleanForSpeech(text) {
+
+    return text
+
+        // REMOVE NULL CHARACTERS
+        .replace(/\u0000/g, "")
+
+        // REMOVE ZERO-WIDTH CHARACTERS
+        .replace(
+            /[\u200B-\u200D\uFEFF]/g,
+            ""
+        )
+
+        // NORMALIZE SPACES
+        .replace(/\s+/g, " ")
+
+        .trim();
+}
+
+function repairHindiOCR(text) {
+    // Hindi OCR correction dictionary - expandable
+    const corrections = {
+        // Common OCR mistakes
+        'वामीक': 'वाल्मीकि',
+        'वेदास': 'वेदव्यास',
+        // Add more corrections as needed
+    };
+
+    let repairedText = text;
+
+    // Apply corrections
+    Object.keys(corrections).forEach(incorrect => {
+        const correct = corrections[incorrect];
+        repairedText = repairedText.replace(new RegExp(incorrect, 'g'), correct);
+    });
+
+    console.log("Hindi OCR repair applied");
+
+    return repairedText;
+}
+
 function removeGarbageLines(text) {
 
     return text
@@ -526,17 +693,35 @@ function likelyContainsDiagram(
 // PDF Loading and Processing
 async function loadPDF(file) {
     try {
+        // Show loading status
+        showLoadingStatus();
+        updateLoadingStatus('📄 Loading PDF...');
+        
         const arrayBuffer = await file.arrayBuffer();
         const loadingTask = pdfjsLib.getDocument(arrayBuffer);
         state.pdf = await loadingTask.promise;
         state.totalPages = state.pdf.numPages;
-        if (!state.currentPage)
-{
-    state.currentPage = 1;
-}
+        if (!state.currentPage) {
+            state.currentPage = 1;
+        }
         
         // Extract text from all pages
+        updateLoadingStatus('📖 Processing pages...');
+        showLoadingProgress();
         await extractAllText();
+        
+        // Preparing audiobook
+        updateLoadingStatus('🎧 Preparing audiobook...');
+        hideLoadingProgress();
+        
+        // Show success
+        setLoadingSuccess();
+        
+        // Hide loading status after a short delay
+        setTimeout(() => {
+            hideLoadingStatus();
+            elements.uploadArea.classList.remove('hidden');
+        }, 1500);
         
         // Show reader interface
         elements.reader.classList.remove('hidden');
@@ -555,6 +740,11 @@ async function loadPDF(file) {
         
     } catch (error) {
         console.error('Error loading PDF:', error);
+        setLoadingError();
+        setTimeout(() => {
+            hideLoadingStatus();
+            elements.uploadArea.classList.remove('hidden');
+        }, 2000);
         showError('Unable to read text from this PDF. OCR support will be added in a future version.');
     }
 }
@@ -565,6 +755,9 @@ async function extractAllText() {
     
     for (let i = 1; i <= state.totalPages; i++) {
         try {
+            // Update progress
+            updateLoadingProgress(i, state.totalPages);
+            
             const page = await state.pdf.getPage(i);
 
 const textContent = await page.getTextContent();
@@ -580,16 +773,17 @@ if (
     );
 }
 
-if (
-    detectTwoColumnLayout(
-        textContent
-    )
-) {
-
-    console.warn(
-        `Page ${i}: Two-column layout detected`
-    );
-}
+// Two-column detection disabled due to false positives
+// if (
+//     detectTwoColumnLayout(
+//         textContent
+//     )
+// ) {
+//
+//     console.warn(
+//         `Page ${i}: Two-column layout detected`
+//     );
+// }
 
 let pageText =
     extractSmartLayoutText(
@@ -616,6 +810,12 @@ pageText =
         pageText
     );
 
+    pageText =
+    pageText.replace(
+        /\u0000/g,
+        ""
+    );
+
     pageText = pageText.replace(
     /\[\d+\]/g,
     ""
@@ -637,8 +837,17 @@ if (
         `Page ${i}: OCR fallback...`
     );
 
+    updateLoadingStatus(`🔍 Running OCR on page ${i}...`);
+
     pageText =
         await performOCR(page);
+
+    // Apply OCR cleanup pipeline
+    pageText = cleanForSpeech(pageText);
+    console.log("OCR text cleaned");
+
+    // Apply Hindi OCR repair
+    pageText = repairHindiOCR(pageText);
 }
 
 
@@ -650,7 +859,16 @@ if (looksCorrupted(pageText)) {
         `Page ${i}: Broken encoding detected. Running OCR...`
     );
 
+    updateLoadingStatus(`🔍 Running OCR on page ${i}...`);
+
     pageText = await performOCR(page);
+
+    // Apply OCR cleanup pipeline
+    pageText = cleanForSpeech(pageText);
+    console.log("OCR text cleaned");
+
+    // Apply Hindi OCR repair
+    pageText = repairHindiOCR(pageText);
 }
 
 state.extractedText.push(pageText);
@@ -677,10 +895,10 @@ state.extractedText.push(pageText);
 }
 
 function splitIntoSentences(text) {
-    // Split text into sentences using regex
-    const sentenceRegex = /[.!?]+[\s\n]+/g;
+    // Split text into sentences using regex (support English and Hindi punctuation)
+    const sentenceRegex = /[.!?।॥]+[\s\n]+/g;
     const sentences = text.split(sentenceRegex).filter(s => s.trim().length > 0);
-    
+
     // Add the punctuation back
     const matches = text.match(sentenceRegex) || [];
     return sentences.map((sentence, index) => {
@@ -943,9 +1161,11 @@ if (
 } else {
 
     sentence =
-    fixPronunciation(
-        simplifyEquation(
-            state.sentences[index]
+    cleanForSpeech(
+        fixPronunciation(
+            simplifyEquation(
+                state.sentences[index]
+            )
         )
     );
 }
@@ -956,110 +1176,105 @@ const utterance =
     );
 
 const lang =
-    detectLanguage(
-        sentence
-    );
+    detectLanguage(sentence);
 
-    if (lang === "hi-IN") {
-
-    const hindiVoice =
-        state.voices.find(
-            v => v.lang.startsWith("hi")
-        );
-
-    if (hindiVoice) {
-        utterance.voice =
-            hindiVoice;
-    }
-
-} else {
-
-    utterance.voice =
-        state.selectedVoice;
-}
-
-utterance.lang = lang;
+let matchingVoice = null;
 
 if (lang === "hi-IN") {
 
-    const hindiVoice =
-        state.voices.find(
-            v => v.lang === "hi-IN"
+    matchingVoice =
+        speechSynthesis.getVoices().find(
+            v =>
+                v.name.includes("स्वरा") &&
+                v.lang === "hi-IN"
         );
-
-    if (hindiVoice) {
-
-        utterance.voice =
-            hindiVoice;
-    }
-}
-
-if (matchingVoice) {
-
-    utterance.voice =
-        matchingVoice;
-
-    console.log(
-        "Using matching voice:",
-        matchingVoice.name
-    );
 
 } else {
 
-    utterance.voice =
+    matchingVoice =
         state.selectedVoice;
-
-    console.log(
-        "Fallback voice:",
-        state.selectedVoice?.name
-    );
 }
+
+utterance.voice =
+    matchingVoice;
+
+utterance.lang =
+    lang;
 utterance.rate = state.speechRate;
 utterance.pitch = 1.0;
 
     // Handle events
     utterance.onend = () => {
+        console.log(`Speech ended for sentence #${index}`);
         if (state.isPlaying && !state.isPaused) {
             speakSentence(index + 1);
         }
     };
     
-    utterance.onerror = (event) => {
-        console.error('Speech synthesis error:', event.error);
-        if (event.error !== 'interrupted' && event.error !== 'canceled') {
-            showError('Error during speech synthesis. Please try again.');
-            stopAudio();
+    utterance.onerror = (e) => {
+
+    console.log(
+        "Speech error:",
+        e.error
+    );
+
+    if (
+        e.error === "synthesis-failed" &&
+        lang === "hi-IN"
+    ) {
+
+        const fallbackVoice =
+            speechSynthesis.getVoices().find(
+                v =>
+                    v.name.includes("स्वरा")
+            );
+
+        if (fallbackVoice) {
+
+            console.log(
+                "Retrying with Swara..."
+            );
+
+            const retry =
+                new SpeechSynthesisUtterance(
+                    sentence
+                );
+
+            retry.voice =
+                fallbackVoice;
+
+            retry.lang =
+                "hi-IN";
+
+            retry.rate =
+                state.speechRate;
+
+            speechSynthesis.speak(
+                retry
+            );
+
+            return;
         }
+    }
+
+    console.error(
+        e.error
+    );
+};
+    
+    utterance.onstart = () => {
+        console.log(`Speech started for sentence #${index}`);
     };
     
     state.currentUtterance = utterance;
-    console.log(
-    "Speaking:",
-    sentence
-);
-
-console.log(
-    "Language:",
-    lang
-);
-
-console.log(
-    "Voice:",
-    utterance.voice?.name
-);
-
-console.log(
-    "Sentence length:",
-    sentence.length
-);
-
-utterance.onstart = () => {
-
-    console.log(
-        "Speech started"
-    );
-
-};
+    
+    // Debugging logs
+    console.log(`Speaking sentence #${index}`);
+    console.log(`Sentence length: ${sentence.length} characters`);
+    console.log(`Language: ${lang}`);
+    console.log(`Voice: ${utterance.voice?.name || 'No voice selected'}`);
+    console.log(`Speech rate: ${utterance.rate}x`);
+    
     speechSynthesis.speak(utterance);
 }
 
@@ -1134,6 +1349,47 @@ function showError(message) {
 
 function hideError() {
     elements.errorMessage.classList.add('hidden');
+}
+
+// Loading Status Functions
+function showLoadingStatus() {
+    elements.loadingStatus.classList.remove('hidden');
+    elements.uploadArea.classList.add('hidden');
+}
+
+function hideLoadingStatus() {
+    elements.loadingStatus.classList.add('hidden');
+}
+
+function updateLoadingStatus(text) {
+    elements.loadingText.textContent = text;
+}
+
+function showLoadingProgress() {
+    elements.loadingProgress.classList.remove('hidden');
+}
+
+function hideLoadingProgress() {
+    elements.loadingProgress.classList.add('hidden');
+}
+
+function updateLoadingProgress(current, total) {
+    const percentage = Math.round((current / total) * 100);
+    elements.loadingProgressText.textContent = `Processing page ${current} of ${total}`;
+    elements.loadingPercentage.textContent = `${percentage}%`;
+    elements.loadingProgressFill.style.width = `${percentage}%`;
+}
+
+function setLoadingSuccess() {
+    elements.loadingText.textContent = '✅ Ready to listen';
+    elements.loadingSpinner.style.display = 'none';
+    hideLoadingProgress();
+}
+
+function setLoadingError() {
+    elements.loadingText.textContent = '❌ Failed to process PDF';
+    elements.loadingSpinner.style.display = 'none';
+    hideLoadingProgress();
 }
 
 // Initialize on DOM load
