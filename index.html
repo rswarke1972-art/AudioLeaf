@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AudioLeaf - Listen to Knowledge</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="icon" href="favicon.ico">
+</head>
+<body>
+    <!-- Header -->
+    <header class="header">
+        <div class="container">
+            <div class="header-content">
+                <div class="logo">
+                    <h1>AudioLeaf</h1>
+                    <p class="tagline">Listen to knowledge.</p>
+                </div>
+                <nav class="navigation">
+                    <a href="#home" class="nav-link">Home</a>
+                    <a href="#features" class="nav-link">Features</a>
+                    <a href="#about" class="nav-link">About</a>
+                </nav>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hero Section -->
+    <section id="home" class="hero">
+        <div class="container">
+            <div class="hero-content">
+                <h2 class="hero-title">Turn your PDFs into audiobooks.</h2>
+                <p class="hero-subtitle">Upload a PDF and listen instead of reading.</p>
+                
+                <!-- Upload Area -->
+                <div class="upload-area" id="uploadArea">
+                    <div class="upload-content">
+                        <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                            <polyline points="17 8 12 3 7 8"></polyline>
+                            <line x1="12" y1="3" x2="12" y2="15"></line>
+                        </svg>
+                        <p class="upload-text">Drag and drop your PDF here</p>
+                        <p class="upload-subtext">or</p>
+                        <button class="upload-button" id="uploadButton">Upload PDF</button>
+                        <input type="file" id="fileInput" accept=".pdf" hidden>
+                    </div>
+                </div>
+
+                <!-- Error Message -->
+                <div class="error-message hidden" id="errorMessage"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Main Reader Workspace -->
+    <section id="reader" class="reader hidden">
+        <div class="container">
+            <div class="reader-layout">
+                <!-- PDF Viewer -->
+                <div class="pdf-viewer">
+                    <div class="pdf-controls">
+                        <button class="control-button" id="prevPage" title="Previous Page">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="15 18 9 12 15 6"></polyline>
+                            </svg>
+                        </button>
+                        <span class="page-indicator" id="pageIndicator">Page 1 of 1</span>
+                        <button class="control-button" id="nextPage" title="Next Page">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polyline points="9 18 15 12 9 6"></polyline>
+                            </svg>
+                        </button>
+                        <div class="zoom-controls">
+                            <button class="control-button" id="zoomOut" title="Zoom Out">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="11" cy="11" r="8"></circle>
+                                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                                    <line x1="8" y1="11" x2="14" y2="11"></line>
+                                </svg>
+                            </button>
+                            <span class="zoom-level" id="zoomLevel">100%</span>
+                            <button class="control-button" id="zoomIn" title="Zoom In">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <circle cx="11" cy="11" r="8"></circle>
+                                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                                    <line x1="11" y1="8" x2="11" y2="14"></line>
+                                    <line x1="8" y1="11" x2="14" y2="11"></line>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="pdf-canvas-container">
+                        <canvas id="pdfCanvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- Right Panel: Audio Controls and Text -->
+                <div class="right-panel">
+                    <!-- Audio Controls -->
+                    <div class="audio-controls">
+                        <h3 class="panel-title">Audio Controls</h3>
+                        
+                        <!-- Playback Controls -->
+                        <div class="playback-controls">
+                            <button class="control-button primary" id="playButton" title="Play">
+                                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                                </svg>
+                            </button>
+                            <button class="control-button" id="pauseButton" title="Pause">
+                                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                                    <rect x="6" y="4" width="4" height="16"></rect>
+                                    <rect x="14" y="4" width="4" height="16"></rect>
+                                </svg>
+                            </button>
+                            <button class="control-button" id="stopButton" title="Stop">
+                                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
+                                    <rect x="6" y="6" width="12" height="12"></rect>
+                                </svg>
+                            </button>
+                        </div>
+
+                        <!-- Voice Selection -->
+                        <div class="voice-selection">
+                            <label for="voiceSelect">Voice:</label>
+                            <select id="voiceSelect" class="select-input">
+                                <option value="">Loading voices...</option>
+                            </select>
+                        </div>
+
+                        <!-- Speed Control -->
+                        <div class="speed-control">
+                            <label for="speedSlider">Speed: <span id="speedValue">1x</span></label>
+                            <input type="range" id="speedSlider" min="0.5" max="2" step="0.25" value="1" class="slider">
+                            <div class="speed-labels">
+                                <span>0.5x</span>
+                                <span>1x</span>
+                                <span>2x</span>
+                            </div>
+                        </div>
+
+                        <!-- Reading Progress -->
+                        <div class="reading-progress">
+                            <p class="progress-text" id="progressText">Page 1 of 1</p>
+                            <p class="progress-percentage" id="progressPercentage">0% completed</p>
+                            <div class="progress-bar">
+                                <div class="progress-fill" id="progressFill"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Text Display Panel -->
+                    <div class="text-panel">
+                        <h3 class="panel-title">Extracted Text</h3>
+                        <div class="text-content" id="textContent">
+                            <p class="placeholder-text">Upload a PDF to see the extracted text here.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Features Section -->
+    <section id="features" class="features">
+        <div class="container">
+            <h2 class="section-title">Features</h2>
+            <div class="features-grid">
+                <div class="feature-card">
+                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                        <polyline points="14 2 14 8 20 8"></polyline>
+                    </svg>
+                    <h3>PDF Support</h3>
+                    <p>Upload any text-based PDF and extract the content instantly.</p>
+                </div>
+                <div class="feature-card">
+                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                    </svg>
+                    <h3>Text-to-Speech</h3>
+                    <p>Listen to your PDFs with natural-sounding voices.</p>
+                </div>
+                <div class="feature-card">
+                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                    <h3>Speed Control</h3>
+                    <p>Adjust reading speed from 0.5x to 2x to match your preference.</p>
+                </div>
+                <div class="feature-card">
+                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                    </svg>
+                    <h3>PDF Viewer</h3>
+                    <p>View your PDF pages with zoom and navigation controls.</p>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- About Section -->
+    <section id="about" class="about">
+        <div class="container">
+            <h2 class="section-title">About AudioLeaf</h2>
+            <p class="about-text">
+                AudioLeaf is a browser-based tool that transforms your PDF documents into audiobooks. 
+                Perfect for learning on the go, accessibility, or simply giving your eyes a break. 
+                Everything runs locally in your browser - no uploads to external servers required.
+            </p>
+            <p class="about-version">Version 1 MVP</p>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="container">
+            <p>&copy; 2024 AudioLeaf. Version 1 MVP</p>
+        </div>
+    </footer>
+
+    <!-- PDF.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://unpkg.com/tesseract.js@5/dist/tesseract.min.js"></script>
+    <script>
+        // Set PDF.js worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+    
+    <!-- Application Script -->
+    <script src="app.js"></script>
+</body>
+</html>
