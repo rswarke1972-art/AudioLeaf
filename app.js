@@ -5,6 +5,7 @@
 const state = {
     renderTask: null,
     pdf: null,
+    pdfIdentifier: null,
     currentPage: 1,
     totalPages: 0,
     scale: 1.0,
@@ -138,13 +139,16 @@ function processFile(file) {
         showError('Please upload a PDF file.');
         return;
     }
-    
+
     // Validate file size (max 50MB)
     if (file.size > 50 * 1024 * 1024) {
         showError('File size exceeds 50MB limit.');
         return;
     }
-    
+
+    // Generate PDF identifier from file name
+    state.pdfIdentifier = `audioleaf_${file.name}_${file.size}`;
+
     hideError();
     loadPDF(file);
 }
@@ -995,13 +999,30 @@ function updateZoomLevel() {
 // Text Display
 function displayExtractedText() {
     elements.textContent.innerHTML = '';
-    
+
     state.sentences.forEach((sentence, index) => {
         const sentenceElement = document.createElement('span');
         sentenceElement.className = 'sentence';
         sentenceElement.dataset.index = index;
         sentenceElement.textContent = sentence + ' ';
         elements.textContent.appendChild(sentenceElement);
+    });
+
+    // Add event listener to save edits when user modifies text
+    elements.textContent.addEventListener('input', () => {
+        saveProgress();
+    });
+
+    // Add click handler to sentences
+    elements.textContent.addEventListener('click', (e) => {
+        if (e.target.classList.contains('sentence')) {
+            const index = parseInt(e.target.dataset.index);
+            if (!isNaN(index)) {
+                state.currentSentenceIndex = index;
+                console.log(`Clicked sentence #${index}`);
+                saveProgress();
+            }
+        }
     });
 }
 
@@ -1082,35 +1103,38 @@ function handleSpeedChange(event) {
 }
 
 function saveProgress() {
+    if (!state.pdfIdentifier) return;
+
+    const progressData = {
+        page: state.currentPage,
+        sentence: state.currentSentenceIndex,
+        editedText: elements.textContent.innerHTML
+    };
 
     localStorage.setItem(
-        "audioleaf_page",
-        state.currentPage
+        state.pdfIdentifier,
+        JSON.stringify(progressData)
     );
-
-    localStorage.setItem(
-        "audioleaf_sentence",
-        state.currentSentenceIndex
-    );
-
 }
 
 function restoreProgress() {
+    if (!state.pdfIdentifier) return;
 
-    state.currentPage =
-        parseInt(
-            localStorage.getItem(
-                "audioleaf_page"
-            )
-        ) || 1;
+    const savedData = localStorage.getItem(state.pdfIdentifier);
+    if (savedData) {
+        try {
+            const progressData = JSON.parse(savedData);
+            state.currentPage = progressData.page || 1;
+            state.currentSentenceIndex = progressData.sentence || 0;
 
-    state.currentSentenceIndex =
-        parseInt(
-            localStorage.getItem(
-                "audioleaf_sentence"
-            )
-        ) || 0;
-
+            if (progressData.editedText) {
+                elements.textContent.innerHTML = progressData.editedText;
+                console.log('Restored edited text from localStorage');
+            }
+        } catch (e) {
+            console.error('Error restoring progress:', e);
+        }
+    }
 }
 
 // Audio Playback
@@ -1282,6 +1306,7 @@ function pauseAudio() {
     if (state.isPlaying && !state.isPaused) {
         speechSynthesis.pause();
         state.isPaused = true;
+        console.log('Audio paused');
     }
 }
 
@@ -1289,6 +1314,7 @@ function resumeAudio() {
     if (state.isPlaying && state.isPaused) {
         speechSynthesis.resume();
         state.isPaused = false;
+        console.log('Audio resumed');
     }
 }
 
@@ -1297,29 +1323,29 @@ function stopAudio() {
     state.isPlaying = false;
     state.isPaused = false;
     state.currentUtterance = null;
-    
+
     // Remove all highlights
     removeHighlights();
-    
-    // Reset to beginning
-    state.currentSentenceIndex = 0;
+
+    // Do NOT reset currentSentenceIndex - user wants to continue from same position
+    // state.currentSentenceIndex = 0;
 }
 
 // Sentence Highlighting
 function highlightSentence(index) {
     // Remove previous highlights
     removeHighlights();
-    
+
     // Add highlight to current sentence
     const sentenceElements = elements.textContent.querySelectorAll('.sentence');
     if (sentenceElements[index]) {
         sentenceElements[index].classList.add('active');
-        
-        // Scroll to sentence
-        sentenceElements[index].scrollIntoView({
-            behavior: 'smooth',
-            block: 'center'
-        });
+
+        // Auto-scroll disabled - user requested to keep page position
+        // sentenceElements[index].scrollIntoView({
+        //     behavior: 'smooth',
+        //     block: 'center'
+        // });
     }
 }
 
