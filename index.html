@@ -79,6 +79,7 @@
                             </svg>
                         </button>
                         <span class="page-indicator" id="pageIndicator">Page 1 of 1</span>
+                        <input type="number" class="page-input" id="pageInput" min="1" placeholder="Go to page" title="Go to page">
                         <button class="control-button" id="nextPage" title="Next Page">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                                 <polyline points="9 18 15 12 9 6"></polyline>
@@ -166,6 +167,10 @@
                     <!-- Text Display Panel -->
                     <div class="text-panel">
                         <h3 class="panel-title">Extracted Text</h3>
+                        <div class="search-container">
+                            <input type="text" class="search-input" id="searchInput" placeholder="Search text...">
+                            <span class="search-match-count" id="searchMatchCount"></span>
+                        </div>
                         <div class="text-content" id="textContent" contenteditable="true">
                             <p class="placeholder-text">Upload a PDF to see the extracted text here.</p>
                         </div>

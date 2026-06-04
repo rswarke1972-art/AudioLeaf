@@ -309,6 +309,22 @@ body {
     font-weight: 500;
 }
 
+.page-input {
+    width: 80px;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.875rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background-color: var(--surface-color);
+    color: var(--text-primary);
+    text-align: center;
+}
+
+.page-input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+}
+
 .zoom-controls {
     display: flex;
     align-items: center;
@@ -464,6 +480,35 @@ body {
     max-height: 600px;
 }
 
+.search-container {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+}
+
+.search-input {
+    flex: 1;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    background-color: var(--background-color);
+    color: var(--text-primary);
+}
+
+.search-input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+}
+
+.search-match-count {
+    font-size: 0.875rem;
+    color: var(--text-secondary);
+    font-weight: 500;
+    white-space: nowrap;
+}
+
 .text-content {
     flex: 1;
     overflow-y: auto;
@@ -492,6 +537,16 @@ body {
 .sentence.active {
     background-color: #fef3c7;
     padding: 0.25rem 0.5rem;
+}
+
+.sentence.search-match {
+    background-color: #dbeafe;
+    padding: 0.25rem 0.5rem;
+    cursor: pointer;
+}
+
+.sentence.search-match:hover {
+    background-color: #bfdbfe;
 }
 
 /* Features Section */

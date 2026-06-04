@@ -44,6 +44,7 @@ const elements = {
     prevPage: document.getElementById('prevPage'),
     nextPage: document.getElementById('nextPage'),
     pageIndicator: document.getElementById('pageIndicator'),
+    pageInput: document.getElementById('pageInput'),
     zoomIn: document.getElementById('zoomIn'),
     zoomOut: document.getElementById('zoomOut'),
     zoomLevel: document.getElementById('zoomLevel'),
@@ -56,7 +57,9 @@ const elements = {
     progressText: document.getElementById('progressText'),
     progressPercentage: document.getElementById('progressPercentage'),
     progressFill: document.getElementById('progressFill'),
-    textContent: document.getElementById('textContent')
+    textContent: document.getElementById('textContent'),
+    searchInput: document.getElementById('searchInput'),
+    searchMatchCount: document.getElementById('searchMatchCount')
 };
 
 // Initialize Application
@@ -86,6 +89,12 @@ function setupEventListeners() {
     // PDF navigation
     elements.prevPage.addEventListener('click', goToPreviousPage);
     elements.nextPage.addEventListener('click', goToNextPage);
+    elements.pageInput.addEventListener('change', (e) => goToPage(e.target.value));
+    elements.pageInput.addEventListener('keypress', (e) => {
+        if (e.key === 'Enter') {
+            goToPage(e.target.value);
+        }
+    });
     
     // Zoom controls
     elements.zoomIn.addEventListener('click', zoomIn);
@@ -95,6 +104,9 @@ function setupEventListeners() {
     elements.playButton.addEventListener('click', playAudio);
     elements.pauseButton.addEventListener('click', pauseAudio);
     elements.stopButton.addEventListener('click', stopAudio);
+
+    // Search functionality
+    elements.searchInput.addEventListener('input', handleSearch);
     
     // Speed control
     elements.speedSlider.addEventListener('input', handleSpeedChange);
@@ -971,8 +983,28 @@ function goToNextPage() {
     }
 }
 
+function goToPage(pageNumber) {
+    const page = parseInt(pageNumber);
+    if (isNaN(page)) return;
+
+    // Clamp page number between 1 and totalPages
+    if (page < 1) {
+        state.currentPage = 1;
+    } else if (page > state.totalPages) {
+        state.currentPage = state.totalPages;
+    } else {
+        state.currentPage = page;
+    }
+
+    renderPage(state.currentPage);
+    updatePageIndicator();
+    updateProgress();
+}
+
 function updatePageIndicator() {
     elements.pageIndicator.textContent = `Page ${state.currentPage} of ${state.totalPages}`;
+    elements.pageInput.value = state.currentPage;
+    elements.pageInput.max = state.totalPages;
 }
 
 // Zoom Controls
@@ -1013,7 +1045,7 @@ function displayExtractedText() {
         saveProgress();
     });
 
-    // Add click handler to sentences
+    // Add click handler to sentences (including search matches)
     elements.textContent.addEventListener('click', (e) => {
         if (e.target.classList.contains('sentence')) {
             const index = parseInt(e.target.dataset.index);
@@ -1354,6 +1386,57 @@ function removeHighlights() {
     activeElements.forEach(element => {
         element.classList.remove('active');
     });
+}
+
+function handleSearch() {
+    const searchTerm = elements.searchInput.value.trim().toLowerCase();
+
+    if (!searchTerm) {
+        // Clear search highlights
+        const searchMatches = elements.textContent.querySelectorAll('.sentence.search-match');
+        searchMatches.forEach(element => {
+            element.classList.remove('search-match');
+        });
+        elements.searchMatchCount.textContent = '';
+        return;
+    }
+
+    // Remove existing search highlights
+    const searchMatches = elements.textContent.querySelectorAll('.sentence.search-match');
+    searchMatches.forEach(element => {
+        element.classList.remove('search-match');
+    });
+
+    // Find matching sentences
+    const sentenceElements = elements.textContent.querySelectorAll('.sentence');
+    let matchCount = 0;
+    let firstMatchIndex = -1;
+
+    sentenceElements.forEach((element, index) => {
+        const sentenceText = element.textContent.toLowerCase();
+        if (sentenceText.includes(searchTerm)) {
+            element.classList.add('search-match');
+            matchCount++;
+            if (firstMatchIndex === -1) {
+                firstMatchIndex = index;
+            }
+        }
+    });
+
+    // Update match count display
+    if (matchCount > 0) {
+        elements.searchMatchCount.textContent = `Found ${matchCount} match${matchCount > 1 ? 'es' : ''}`;
+
+        // Scroll to first match
+        if (firstMatchIndex !== -1) {
+            sentenceElements[firstMatchIndex].scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            });
+        }
+    } else {
+        elements.searchMatchCount.textContent = 'No matches found';
+    }
 }
 
 // Progress Tracking
