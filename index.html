@@ -3,253 +3,581 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AudioLeaf - Listen to Knowledge</title>
+    <title>AudioLeaf - Client-Side PDF Audiobook Reader & Study Hub</title>
+    <meta name="description" content="AudioLeaf is a premium browser-based tool that transforms your PDF documents into interactive audiobooks. Features offline storage, local OCR, theme styling, text editing, and smart study notes.">
     <link rel="stylesheet" href="styles.css">
-    <link rel="icon" href="favicon.ico">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon-192.png">
+    <!-- Google Fonts for premium typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
-<body>
+<body class="theme-dark">
     <!-- Header -->
     <header class="header">
-        <div class="container">
-            <div class="header-content">
-                <div class="logo">
+        <div class="container header-container">
+            <div class="logo-group">
+                <svg class="app-logo-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"/>
+                </svg>
+                <div class="logo-text">
                     <h1>AudioLeaf</h1>
-                    <p class="tagline">Listen to knowledge.</p>
+                    <span class="tagline">Listen to knowledge.</span>
                 </div>
-                <nav class="navigation">
-                    <a href="#home" class="nav-link">Home</a>
-                    <a href="#features" class="nav-link">Features</a>
-                    <a href="#about" class="nav-link">About</a>
-                </nav>
             </div>
+            <nav class="navigation" aria-label="Main Navigation">
+                <a href="#home" class="nav-link">Home</a>
+                <a href="#features" class="nav-link">Features</a>
+                <button id="pwaInstallBtn" class="pwa-install-btn" aria-label="Install AudioLeaf App">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+                    </svg>
+                    Install App
+                </button>
+            </nav>
         </div>
     </header>
 
-    <!-- Hero Section -->
-    <section id="home" class="hero">
-        <div class="container">
-            <div class="hero-content">
-                <h2 class="hero-title">Turn your PDFs into audiobooks.</h2>
-                <p class="hero-subtitle">Upload a PDF and listen instead of reading.</p>
+    <!-- Main Workspace -->
+    <main class="main-content">
+        <!-- Hero & Upload Section -->
+        <section id="home" class="hero">
+            <div class="container hero-container">
+                <div class="hero-text-block">
+                    <h2 class="hero-title">Turn your PDFs into custom audiobooks.</h2>
+                    <p class="hero-subtitle">Upload a PDF and listen with smart highlighting, study tools, and local offline processing.</p>
+                </div>
                 
                 <!-- Upload Area -->
-                <div class="upload-area" id="uploadArea">
+                <div class="upload-area" id="uploadArea" tabindex="0" aria-label="Upload PDF Area. Drag and drop PDF files here, or press enter to choose a file.">
                     <div class="upload-content">
-                        <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="17 8 12 3 7 8"></polyline>
-                            <line x1="12" y1="3" x2="12" y2="15"></line>
-                        </svg>
+                        <div class="upload-icon-wrapper">
+                            <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                <polyline points="17 8 12 3 7 8"></polyline>
+                                <line x1="12" y1="3" x2="12" y2="15"></line>
+                            </svg>
+                        </div>
                         <p class="upload-text">Drag and drop your PDF here</p>
-                        <p class="upload-subtext">or</p>
-                        <button class="upload-button" id="uploadButton">Upload PDF</button>
-                        <input type="file" id="fileInput" accept=".pdf" hidden>
+                        <p class="upload-subtext">or click to browse from your device</p>
+                        <button class="upload-button" id="uploadButton" tabindex="-1">Choose PDF File</button>
                     </div>
                 </div>
+                <input type="file" id="fileInput" accept=".pdf" hidden aria-hidden="true">
 
                 <!-- Error Message -->
-                <div class="error-message hidden" id="errorMessage"></div>
+                <div class="error-message hidden" id="errorMessage" role="alert"></div>
 
                 <!-- Loading Status -->
-                <div class="loading-status hidden" id="loadingStatus">
+                <div class="loading-status hidden" id="loadingStatus" aria-live="polite">
                     <div class="loading-spinner" id="loadingSpinner"></div>
-                    <p class="loading-text" id="loadingText">Loading PDF...</p>
+                    <p class="loading-text" id="loadingText">Processing PDF...</p>
                     <div class="loading-progress hidden" id="loadingProgress">
                         <div class="loading-progress-bar">
                             <div class="loading-progress-fill" id="loadingProgressFill"></div>
                         </div>
-                        <p class="loading-progress-text" id="loadingProgressText">Processing page 1 of 100</p>
-                        <p class="loading-percentage" id="loadingPercentage">0%</p>
+                        <div class="loading-progress-meta">
+                            <span class="loading-progress-text" id="loadingProgressText">Extracting page 1...</span>
+                            <span class="loading-percentage" id="loadingPercentage">0%</span>
+                        </div>
                     </div>
                 </div>
             </div>
-        </div>
-    </section>
+        </section>
 
-    <!-- Main Reader Workspace -->
-    <section id="reader" class="reader hidden">
-        <div class="container">
-            <div class="reader-layout">
-                <!-- PDF Viewer -->
-                <div class="pdf-viewer">
-                    <div class="pdf-controls">
-                        <button class="control-button" id="prevPage" title="Previous Page">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="15 18 9 12 15 6"></polyline>
-                            </svg>
-                        </button>
-                        <span class="page-indicator" id="pageIndicator">Page 1 of 1</span>
-                        <input type="number" class="page-input" id="pageInput" min="1" placeholder="Go to page" title="Go to page">
-                        <button class="control-button" id="nextPage" title="Next Page">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                <polyline points="9 18 15 12 9 6"></polyline>
-                            </svg>
-                        </button>
-                        <div class="zoom-controls">
-                            <button class="control-button" id="zoomOut" title="Zoom Out">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <circle cx="11" cy="11" r="8"></circle>
-                                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                                    <line x1="8" y1="11" x2="14" y2="11"></line>
-                                </svg>
-                            </button>
-                            <span class="zoom-level" id="zoomLevel">100%</span>
-                            <button class="control-button" id="zoomIn" title="Zoom In">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                                    <circle cx="11" cy="11" r="8"></circle>
-                                    <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-                                    <line x1="11" y1="8" x2="11" y2="14"></line>
-                                    <line x1="8" y1="11" x2="14" y2="11"></line>
-                                </svg>
-                            </button>
-                        </div>
-                    </div>
-                    <div class="pdf-canvas-container">
-                        <canvas id="pdfCanvas"></canvas>
-                    </div>
-                </div>
-
-                <!-- Right Panel: Audio Controls and Text -->
-                <div class="right-panel">
-                    <!-- Audio Controls -->
-                    <div class="audio-controls">
-                        <h3 class="panel-title">Audio Controls</h3>
-                        
-                        <!-- Playback Controls -->
-                        <div class="playback-controls">
-                            <button class="control-button primary" id="playButton" title="Play">
-                                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                                    <polygon points="5 3 19 12 5 21 5 3"></polygon>
-                                </svg>
-                            </button>
-                            <button class="control-button" id="pauseButton" title="Pause">
-                                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                                    <rect x="6" y="4" width="4" height="16"></rect>
-                                    <rect x="14" y="4" width="4" height="16"></rect>
-                                </svg>
-                            </button>
-                            <button class="control-button" id="stopButton" title="Stop">
-                                <svg viewBox="0 0 24 24" fill="currentColor" stroke="none">
-                                    <rect x="6" y="6" width="12" height="12"></rect>
-                                </svg>
-                            </button>
-                        </div>
-
-                        <!-- Voice Selection -->
-                        <div class="voice-selection">
-                            <label for="voiceSelect">Voice:</label>
-                            <select id="voiceSelect" class="select-input">
-                                <option value="">Loading voices...</option>
-                            </select>
-                        </div>
-
-                        <!-- Speed Control -->
-                        <div class="speed-control">
-                            <label for="speedSlider">Speed: <span id="speedValue">1x</span></label>
-                            <input type="range" id="speedSlider" min="0.5" max="2" step="0.25" value="1" class="slider">
-                            <div class="speed-labels">
-                                <span>0.5x</span>
-                                <span>1x</span>
-                                <span>2x</span>
+        <!-- Main Reader Workspace -->
+        <section id="reader" class="reader hidden">
+            <div class="container reader-container-layout">
+                <div class="reader-layout">
+                    <!-- PDF Viewer Column -->
+                    <div class="pdf-viewer">
+                        <div class="pdf-controls" aria-label="PDF Navigation and Zoom">
+                            <div class="nav-page-controls">
+                                <button class="control-button" id="prevPage" title="Previous Page (Up Arrow)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="15 18 9 12 15 6"></polyline>
+                                    </svg>
+                                </button>
+                                <div class="page-indicator-wrapper">
+                                    <span class="page-indicator" id="pageIndicator">Page 1 of 1</span>
+                                    <input type="number" class="page-input" id="pageInput" min="1" placeholder="Go to" title="Enter page number">
+                                </div>
+                                <button class="control-button" id="nextPage" title="Next Page (Down Arrow)">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <polyline points="9 18 15 12 9 6"></polyline>
+                                    </svg>
+                                </button>
+                            </div>
+                            <div class="zoom-controls">
+                                <button class="control-button" id="zoomOut" title="Zoom Out">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                                    </svg>
+                                </button>
+                                <span class="zoom-level" id="zoomLevel">100%</span>
+                                <button class="control-button" id="zoomIn" title="Zoom In">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <line x1="12" y1="5" x2="12" y2="19"></line>
+                                        <line x1="5" y1="12" x2="19" y2="12"></line>
+                                    </svg>
+                                </button>
                             </div>
                         </div>
+                        <div class="pdf-canvas-container" id="pdfCanvasContainer">
+                            <canvas id="pdfCanvas"></canvas>
+                        </div>
+                    </div>
 
-                        <!-- Reading Progress -->
-                        <div class="reading-progress">
-                            <p class="progress-text" id="progressText">Page 1 of 1</p>
-                            <p class="progress-percentage" id="progressPercentage">0% completed</p>
-                            <div class="progress-bar">
-                                <div class="progress-fill" id="progressFill"></div>
+                    <!-- Right Column: Control & Customization Tabs -->
+                    <div class="right-panel">
+                        <!-- Navigation Tabs Header -->
+                        <div class="tab-header" role="tablist">
+                            <button class="tab-button active" id="tabAudio" role="tab" aria-selected="true" aria-controls="panelAudio">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tab-icon">
+                                    <path d="M9 18V5l12-2v13"></path>
+                                    <circle cx="6" cy="18" r="3"></circle>
+                                    <circle cx="18" cy="16" r="3"></circle>
+                                </svg>
+                                Reader & Audio
+                            </button>
+                            <button class="tab-button" id="tabStudy" role="tab" aria-selected="false" aria-controls="panelStudy">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tab-icon">
+                                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+                                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+                                </svg>
+                                Study Hub
+                            </button>
+                            <button class="tab-button" id="tabSettings" role="tab" aria-selected="false" aria-controls="panelSettings">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="tab-icon">
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                                </svg>
+                                Customize
+                            </button>
+                        </div>
+
+                        <!-- Tab Panels -->
+                        <div class="tab-content-container">
+                            <!-- Tab 1: Reader & Audio -->
+                            <div id="panelAudio" class="tab-panel active" role="tabpanel">
+                                <!-- Audio Player Widget -->
+                                <div class="audio-controls-card">
+                                    <h3 class="panel-sub-title">Playback Controls</h3>
+                                    
+                                    <div class="playback-buttons-group">
+                                        <button class="control-button audio-nav-btn" id="prevSentenceBtn" title="Previous Sentence (Left Arrow)">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                                                <polygon points="19 20 9 12 19 4 19 20"></polygon>
+                                                <line x1="5" y1="5" x2="5" y2="19"></line>
+                                            </svg>
+                                        </button>
+                                        <button class="control-button audio-nav-btn" id="skipBackBtn" title="Rewind 10s">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                                                <path d="M2.5 2v6h6M2.66 15.57a10 10 0 1 0-.57-8.38l.57 1.39"></path>
+                                            </svg>
+                                            <span class="skip-btn-label">10s</span>
+                                        </button>
+                                        <button class="control-button primary play-pause-main-btn" id="playButton" title="Play / Pause (Spacebar)">
+                                            <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" id="playIconSvg" width="24" height="24">
+                                                <polygon points="6 4 20 12 6 20 6 4"></polygon>
+                                            </svg>
+                                            <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" id="pauseIconSvg" class="hidden" width="24" height="24">
+                                                <rect x="6" y="4" width="4" height="16"></rect>
+                                                <rect x="14" y="4" width="4" height="16"></rect>
+                                            </svg>
+                                        </button>
+                                        <button class="control-button audio-nav-btn" id="skipForwardBtn" title="Forward 10s">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                                                <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1 .57-8.38l-.57 1.39"></path>
+                                            </svg>
+                                            <span class="skip-btn-label">10s</span>
+                                        </button>
+                                        <button class="control-button audio-nav-btn" id="nextSentenceBtn" title="Next Sentence (Right Arrow)">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+                                                <polygon points="5 4 15 12 5 20 5 4"></polygon>
+                                                <line x1="19" y1="5" x2="19" y2="19"></line>
+                                            </svg>
+                                        </button>
+                                        <button class="control-button audio-nav-btn" id="stopButton" title="Stop & Reset Audio">
+                                            <svg viewBox="0 0 24 24" fill="currentColor" stroke="none" width="20" height="20">
+                                                <rect x="6" y="6" width="12" height="12" rx="1"></rect>
+                                            </svg>
+                                        </button>
+                                    </div>
+
+                                    <!-- Voice Settings -->
+                                    <div class="voice-selection-row">
+                                        <div class="voice-select-wrapper">
+                                            <label for="voiceSelect" class="input-label">Voice Selection</label>
+                                            <select id="voiceSelect" class="select-input">
+                                                <option value="">Loading voices...</option>
+                                            </select>
+                                        </div>
+                                        <button id="voicePreviewBtn" class="voice-preview-btn" title="Preview Voice Language">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                                <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                                            </svg>
+                                            Preview
+                                        </button>
+                                    </div>
+
+                                    <!-- Speed Control Slider -->
+                                    <div class="speed-control-group">
+                                        <div class="control-label-row">
+                                            <label for="speedSlider" class="input-label">Speaking Speed</label>
+                                            <span id="speedValue" class="badge-value">1.0x</span>
+                                        </div>
+                                        <input type="range" id="speedSlider" min="0.5" max="3" step="0.1" value="1" class="slider-input">
+                                    </div>
+
+                                    <!-- Sentence Level Audio Progress -->
+                                    <div class="sentence-progress-card">
+                                        <div class="progress-details-row">
+                                            <span class="detail-label" id="sentenceProgressLabel">Sentence: --</span>
+                                            <span class="detail-percent" id="sentenceRemainingLabel">-- remaining</span>
+                                        </div>
+                                        <div class="audio-progress-bar-container">
+                                            <div class="audio-progress-bar-fill" id="sentenceProgressFill"></div>
+                                        </div>
+                                    </div>
+
+                                    <!-- Jump to Sentence Index -->
+                                    <div class="jump-to-sentence-row">
+                                        <label for="jumpSentenceInput" class="input-label">Jump to Sentence #</label>
+                                        <div class="jump-input-group">
+                                            <input type="number" id="jumpSentenceInput" min="1" class="jump-input" placeholder="e.g. 15">
+                                            <button id="jumpSentenceBtn" class="jump-btn">Go</button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Text Reading & Display Area -->
+                                <div class="text-panel">
+                                    <div class="text-panel-header">
+                                        <div class="search-container">
+                                            <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                                <circle cx="11" cy="11" r="8"></circle>
+                                                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                                            </svg>
+                                            <input type="text" class="search-input" id="searchInput" placeholder="Search page text...">
+                                            <span class="search-match-count" id="searchMatchCount"></span>
+                                        </div>
+                                        <button id="bookmarkPageBtn" class="bookmark-page-top-btn" title="Bookmark current page">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" id="bookmarkSvg">
+                                                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                                            </svg>
+                                            Bookmark
+                                        </button>
+                                    </div>
+                                    
+                                    <div class="text-content-wrapper">
+                                        <div class="text-content" id="textContent" data-width="medium">
+                                            <p class="placeholder-text">Upload a PDF to see the extracted text here.</p>
+                                        </div>
+                                    </div>
+                                    
+                                    <p class="edit-mode-helper">💡 Tip: You can edit sentences by clicking directly on them.</p>
+                                </div>
+                            </div>
+
+                            <!-- Tab 2: Study Hub -->
+                            <div id="panelStudy" class="tab-panel" role="tabpanel">
+                                <div class="study-actions-card">
+                                    <h3 class="panel-sub-title">Study Tools Dashboard</h3>
+                                    <p class="study-helper-text">Add notes and highlights while reading. Everything is saved to browser memory.</p>
+                                    <div class="dashboard-buttons">
+                                        <button id="exportStudyDataBtn" class="action-btn secondary-action-btn">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>
+                                            </svg>
+                                            Export study data (JSON)
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- Bookmarks Section -->
+                                <div class="study-section">
+                                    <div class="study-section-title">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
+                                        </svg>
+                                        Bookmarks
+                                    </div>
+                                    <div id="bookmarksList" class="study-list">
+                                        <p class="empty-list-text">No page bookmarks saved.</p>
+                                    </div>
+                                </div>
+
+                                <!-- Notes Section -->
+                                <div class="study-section">
+                                    <div class="study-section-title">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+                                        </svg>
+                                        Notes
+                                    </div>
+                                    <div id="notesList" class="study-list">
+                                        <p class="empty-list-text">No notes added. Select text or double-click to add a note.</p>
+                                    </div>
+                                </div>
+
+                                <!-- Highlights & Saved Quotes Section -->
+                                <div class="study-section">
+                                    <div class="study-section-title">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+                                        </svg>
+                                        Highlights & Saved Quotes
+                                    </div>
+                                    <div id="highlightsList" class="study-list">
+                                        <p class="empty-list-text">No highlights saved yet. Highlight a sentence using the cursor menu.</p>
+                                    </div>
+                                </div>
+
+                                <!-- AI Reading Assists Section -->
+                                <div class="study-section">
+                                    <div class="study-section-title">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
+                                            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l-7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 2 0l7 4A2 2 0 0 0 21 16z"></path>
+                                            <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                                            <line x1="12" y1="22.08" x2="12" y2="12"></line>
+                                        </svg>
+                                        AI Saved Readings
+                                    </div>
+                                    <div id="aiSummariesList" class="study-list">
+                                        <p class="empty-list-text">No AI assisted readings saved. Select text to Summarize or Explain.</p>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Tab 3: Customize / Settings -->
+                            <div id="panelSettings" class="tab-panel" role="tabpanel">
+                                <div class="settings-card">
+                                    <h3 class="panel-sub-title">Theme Layout Options</h3>
+                                    
+                                    <!-- Theme Selection (Premium Buttons) -->
+                                    <div class="setting-row">
+                                        <span class="setting-label">Visual Theme</span>
+                                        <div class="theme-buttons-container">
+                                            <button class="theme-select-btn theme-btn-light" id="themeBtnLight" data-theme="light" title="Light Theme">Light</button>
+                                            <button class="theme-select-btn theme-btn-dark active" id="themeBtnDark" data-theme="dark" title="Dark Theme">Dark</button>
+                                            <button class="theme-select-btn theme-btn-sepia" id="themeBtnSepia" data-theme="sepia" title="Sepia Paper Theme">Sepia</button>
+                                            <button class="theme-select-btn theme-btn-midnight" id="themeBtnMidnight" data-theme="midnight" title="OLED Midnight Dark Theme">Midnight</button>
+                                        </div>
+                                    </div>
+
+                                    <!-- Font Size Slider -->
+                                    <div class="setting-row">
+                                        <div class="setting-row-header">
+                                            <span class="setting-label">Font Size</span>
+                                            <span class="setting-value" id="fontSizeVal">16px</span>
+                                        </div>
+                                        <input type="range" id="fontSizeSlider" min="12" max="28" step="1" value="16" class="slider-input">
+                                    </div>
+
+                                    <!-- Line Spacing Slider -->
+                                    <div class="setting-row">
+                                        <div class="setting-row-header">
+                                            <span class="setting-label">Line Spacing</span>
+                                            <span class="setting-value" id="lineSpacingVal">1.6</span>
+                                        </div>
+                                        <input type="range" id="lineSpacingSlider" min="1.2" max="2.6" step="0.1" value="1.6" class="slider-input">
+                                    </div>
+
+                                    <!-- Reading Width Dropdown -->
+                                    <div class="setting-row">
+                                        <label for="readingWidthSelect" class="setting-label">Reading Column Width</label>
+                                        <select id="readingWidthSelect" class="select-input">
+                                            <option value="narrow">Narrow (Optimal reading width)</option>
+                                            <option value="medium" selected>Medium</option>
+                                            <option value="wide">Wide (Full container width)</option>
+                                        </select>
+                                    </div>
+
+                                    <!-- Text Highlight Color Circle Selectors -->
+                                    <div class="setting-row">
+                                        <span class="setting-label">Reading Highlight Color</span>
+                                        <div class="color-picker-circles">
+                                            <button class="color-circle circle-yellow active" data-highlight="yellow" title="Amber Highlight"></button>
+                                            <button class="color-circle circle-blue" data-highlight="blue" title="Sky Blue Highlight"></button>
+                                            <button class="color-circle circle-green" data-highlight="green" title="Jade Green Highlight"></button>
+                                            <button class="color-circle circle-pink" data-highlight="pink" title="Magenta Highlight"></button>
+                                        </div>
+                                    </div>
+
+                                    <!-- Document Layout Override (Single / Double Columns) -->
+                                    <div class="setting-row">
+                                        <label for="pdfLayoutSelect" class="setting-label">Document Layout Parsing</label>
+                                        <select id="pdfLayoutSelect" class="select-input">
+                                            <option value="auto" selected>Auto-detect Layout (Default)</option>
+                                            <option value="single">Force Single Column Layout</option>
+                                            <option value="two">Force Two Column Layout</option>
+                                        </select>
+                                    </div>
+
+                                    <!-- Reading Auto-Scroll Toggle Switch -->
+                                    <div class="setting-row toggle-row">
+                                        <span class="setting-label">Auto-Scroll Text with Voice</span>
+                                        <label class="switch-toggle" for="autoScrollToggle">
+                                            <input type="checkbox" id="autoScrollToggle" checked>
+                                            <span class="switch-slider"></span>
+                                        </label>
+                                    </div>
+
+                                    <!-- Reset All Options Button -->
+                                    <button id="resetSettingsBtn" class="reset-settings-btn" style="margin-bottom: 1rem;">
+                                        Reset Settings to Default
+                                    </button>
+
+                                    <!-- Offline / PWA Status Badge -->
+                                    <div class="setting-row" style="border-top: 1px solid var(--border-color); padding-top: 1rem; margin-top: 0.5rem; gap: 0.35rem;">
+                                        <span class="setting-label">Offline & PWA Integration</span>
+                                        <p id="pwaStatusText" style="font-size: 0.8rem; font-weight: 500; text-align: left; line-height: 1.45; color: var(--text-secondary);"></p>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
+                </div>
+            </div>
+        </section>
 
-                    <!-- Text Display Panel -->
-                    <div class="text-panel">
-                        <h3 class="panel-title">Extracted Text</h3>
-                        <div class="search-container">
-                            <input type="text" class="search-input" id="searchInput" placeholder="Search text...">
-                            <span class="search-match-count" id="searchMatchCount"></span>
+        <!-- Features Section -->
+        <section id="features" class="features">
+            <div class="container">
+                <h2 class="section-title">Everything runs in your browser.</h2>
+                <div class="features-grid">
+                    <div class="feature-card">
+                        <div class="card-icon-bg">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <polyline points="12 6 12 12 16 14"></polyline>
+                            </svg>
                         </div>
-                        <div class="text-content" id="textContent" contenteditable="true">
-                            <p class="placeholder-text">Upload a PDF to see the extracted text here.</p>
+                        <h3>On-Demand Performance</h3>
+                        <p>Instant loading for large files up to 1000 pages. Texts are processed dynamically page by page.</p>
+                    </div>
+                    <div class="feature-card">
+                        <div class="card-icon-bg">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                                <polyline points="2 17 12 22 22 17"></polyline>
+                                <polyline points="2 12 12 17 22 12"></polyline>
+                            </svg>
                         </div>
+                        <h3>Study Mode Hub</h3>
+                        <p>Highlight text, take sticky notes, save annotations, and bookmarked pages. Export all data instantly.</p>
+                    </div>
+                    <div class="feature-card">
+                        <div class="card-icon-bg">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l-7 4a2 2 0 0 0 2 0l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 16z"></path>
+                            </svg>
+                        </div>
+                        <h3>Offline & Mobile Native</h3>
+                        <p>Fully installable PWA that works offline without servers. All data, texts, and assets are kept client-side.</p>
+                    </div>
+                    <div class="feature-card">
+                        <div class="card-icon-bg">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                <polyline points="14 2 14 8 20 8"></polyline>
+                                <line x1="16" y1="13" x2="8" y2="13"></line>
+                                <line x1="16" y1="17" x2="8" y2="17"></line>
+                                <polyline points="10 9 9 9 8 9"></polyline>
+                            </svg>
+                        </div>
+                        <h3>Intelligent Local OCR</h3>
+                        <p>Smart scanned PDF fallback using Tesseract.js. Features early-exit and grayscale threshold pipelines.</p>
                     </div>
                 </div>
             </div>
-        </div>
-    </section>
+        </section>
+    </main>
 
-    <!-- Features Section -->
-    <section id="features" class="features">
-        <div class="container">
-            <h2 class="section-title">Features</h2>
-            <div class="features-grid">
-                <div class="feature-card">
-                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                        <polyline points="14 2 14 8 20 8"></polyline>
-                    </svg>
-                    <h3>PDF Support</h3>
-                    <p>Upload any text-based PDF and extract the content instantly.</p>
-                </div>
-                <div class="feature-card">
-                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                    </svg>
-                    <h3>Text-to-Speech</h3>
-                    <p>Listen to your PDFs with natural-sounding voices.</p>
-                </div>
-                <div class="feature-card">
-                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="10"></circle>
-                        <polyline points="12 6 12 12 16 14"></polyline>
-                    </svg>
-                    <h3>Speed Control</h3>
-                    <p>Adjust reading speed from 0.5x to 2x to match your preference.</p>
-                </div>
-                <div class="feature-card">
-                    <svg class="feature-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                        <circle cx="12" cy="12" r="3"></circle>
-                    </svg>
-                    <h3>PDF Viewer</h3>
-                    <p>View your PDF pages with zoom and navigation controls.</p>
-                </div>
+    <!-- Floating AI Context Menu (appears on selection) -->
+    <div id="selectionMenu" class="selection-menu hidden" aria-hidden="true">
+        <button class="menu-item" id="aiSummarizeBtn">🪄 Summarize</button>
+        <button class="menu-item" id="aiExplainBtn">💡 Explain</button>
+        <button class="menu-item" id="aiSimplifyBtn">✍️ Simplify</button>
+        <button class="menu-item" id="aiTranslateBtn">🌐 Translate</button>
+        <button class="menu-item" id="addNoteFromMenuBtn">📝 Note</button>
+        <button class="menu-item" id="highlightFromMenuBtn">⭐ Highlight</button>
+    </div>
+
+    <!-- AI Output Dialog Panel -->
+    <div id="aiModal" class="modal-backdrop hidden" aria-hidden="true" role="dialog">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h4 id="aiModalTitle">AI Reading Assistant</h4>
+                <button class="close-modal-btn" id="closeAiModal">&times;</button>
+            </div>
+            <div class="modal-body" id="aiModalBody">
+                <!-- Content generated dynamically -->
+            </div>
+            <div class="modal-footer">
+                <button class="action-btn" id="saveAiToStudyBtn">Save to Study Hub</button>
+                <button class="action-btn secondary-action-btn" id="closeAiModalBtn">Close</button>
             </div>
         </div>
-    </section>
+    </div>
 
-    <!-- About Section -->
-    <section id="about" class="about">
-        <div class="container">
-            <h2 class="section-title">About AudioLeaf</h2>
-            <p class="about-text">
-                AudioLeaf is a browser-based tool that transforms your PDF documents into audiobooks. 
-                Perfect for learning on the go, accessibility, or simply giving your eyes a break. 
-                Everything runs locally in your browser - no uploads to external servers required.
-            </p>
-            <p class="about-version">Version 1 MVP</p>
+    <!-- Notes Modal Dialog -->
+    <div id="noteModal" class="modal-backdrop hidden" aria-hidden="true" role="dialog">
+        <div class="modal-card mini-modal-card">
+            <div class="modal-header">
+                <h4>Add Study Note</h4>
+                <button class="close-modal-btn" id="closeNoteModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p class="note-target-text" id="noteTargetText"></p>
+                <textarea id="noteTextInput" rows="4" class="text-area-input" placeholder="Type your notes or insights here..."></textarea>
+            </div>
+            <div class="modal-footer">
+                <button class="action-btn" id="saveNoteBtn">Save Note</button>
+                <button class="action-btn secondary-action-btn" id="cancelNoteBtn">Cancel</button>
+            </div>
         </div>
-    </section>
+    </div>
+
+    <!-- PWA Install Guide Modal -->
+    <div id="pwaModal" class="modal-backdrop hidden" aria-hidden="true" role="dialog">
+        <div class="modal-card mini-modal-card">
+            <div class="modal-header">
+                <h4>Install AudioLeaf App</h4>
+                <button class="close-modal-btn" id="closePwaModal">&times;</button>
+            </div>
+            <div class="modal-body" style="line-height: 1.6;">
+                <p style="margin-bottom: 1rem; font-weight: 500;">To run AudioLeaf offline and install it on your device:</p>
+                <ol style="padding-left: 1.25rem; margin-bottom: 1.25rem; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.9rem;">
+                    <li>Serve this folder via an HTTP server (e.g. run <code>python -m http.server 8000</code>).</li>
+                    <li>Open <code>http://localhost:8000</code> in your browser.</li>
+                    <li>Click the <strong>Install App</strong> button in the header, or click the browser's install icon (➕ or Share button) in the URL bar.</li>
+                </ol>
+                <p style="font-size: 0.8rem; opacity: 0.8; font-style: italic;">Note: PWAs are restricted under local <code>file://</code> paths due to browser security protocols.</p>
+            </div>
+            <div class="modal-footer">
+                <button class="action-btn" id="closePwaModalBtn">Got It</button>
+            </div>
+        </div>
+    </div>
 
     <!-- Footer -->
     <footer class="footer">
         <div class="container">
-            <p>&copy; 2024 AudioLeaf. Version 1 MVP</p>
+            <p>&copy; 2026 AudioLeaf. All rights reserved. Version 2.0.0 (Premium & Client-Side AI)</p>
+            <p class="keyboard-helper">Keyboard Controls: [Space] Play/Pause | [Left/Right] Prev/Next Sentence | [Up/Down] Prev/Next Page</p>
         </div>
     </footer>
 
-    <!-- PDF.js Library -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script src="https://unpkg.com/tesseract.js@5/dist/tesseract.min.js"></script>
+    <!-- Libraries loaded locally to prevent Tracking Prevention storage blocks -->
+    <script src="lib/pdf.min.js"></script>
+    <script src="lib/tesseract.min.js"></script>
     <script>
-        // Set PDF.js worker
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
     </script>
-    
-    <!-- Application Script -->
     <script src="app.js"></script>
 </body>
 </html>
