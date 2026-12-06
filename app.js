@@ -37,7 +37,13 @@ const state = {
     autoScroll: true,
     highlightColor: 'yellow',
     readingWidth: 'medium',
+    // Layout & OCR Settings
     layoutOverride: 'auto', // auto, single, two
+    ocrLanguage: 'auto',    // auto, eng, hin+eng, ara+eng, chi_sim+eng, etc.
+    isImageDocument: false,
+    imageSource: null,
+    imageObjectUrl: null,
+    forceOcrPages: new Set(),
     
     // Study Data (Persisted locally)
     studyData: {
@@ -55,8 +61,8 @@ const state = {
 };
 
 // OCR Configuration
-const OCR_SCALE = 2; // Optimized from 5 to 2 to improve speed by 10x
-const OCR_CONFIDENCE_THRESHOLD = 80.0; // Early exit threshold
+const OCR_CONFIDENCE_THRESHOLD = 86.0; // Early exit threshold
+const OCR_MAX_DIMENSION = 3200; // Safe canvas upper bound
 
 // DOM Elements
 let elements = {};
@@ -134,6 +140,8 @@ function cacheDomElements() {
         lineSpacingVal: document.getElementById('lineSpacingVal'),
         readingWidthSelect: document.getElementById('readingWidthSelect'),
         pdfLayoutSelect: document.getElementById('pdfLayoutSelect'),
+        ocrLangSelect: document.getElementById('ocrLangSelect'),
+        reRunOcrBtn: document.getElementById('reRunOcrBtn'),
         autoScrollToggle: document.getElementById('autoScrollToggle'),
         resetSettingsBtn: document.getElementById('resetSettingsBtn'),
         
@@ -283,6 +291,26 @@ function setupEventListeners() {
             loadCurrentPageText();
         }
     });
+
+    if (elements.ocrLangSelect) {
+        elements.ocrLangSelect.addEventListener('change', (e) => {
+            state.ocrLanguage = e.target.value;
+            saveSettings();
+            if (state.pdf) {
+                state.pageCache.clear();
+                loadCurrentPageText();
+            }
+        });
+    }
+
+    if (elements.reRunOcrBtn) {
+        elements.reRunOcrBtn.addEventListener('click', () => {
+            if (!state.pdf) return;
+            state.forceOcrPages.add(state.currentPage);
+            state.pageCache.delete(state.currentPage);
+            loadCurrentPageText();
+        });
+    }
     
     elements.autoScrollToggle.addEventListener('change', (e) => {
         state.autoScroll = e.target.checked;
@@ -390,16 +418,67 @@ function handleFileSelect(event) {
 }
 
 function processFile(file) {
-    if (file.type !== 'application/pdf') {
-        showError('Invalid file type. Please upload a standard PDF.');
+    const fileNameLower = (file.name || '').toLowerCase();
+    const isPdf = file.type === 'application/pdf' || fileNameLower.endsWith('.pdf');
+    const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(fileNameLower);
+
+    if (!isPdf && !isImage) {
+        showError('Invalid file type. Please upload a PDF or an image/photo (JPG, PNG, WebP, BMP).');
         return;
     }
-    
+
+    // Revoke previous image object URL if any
+    if (state.imageObjectUrl) {
+        URL.revokeObjectURL(state.imageObjectUrl);
+        state.imageObjectUrl = null;
+    }
+    state.imageSource = null;
+    state.isImageDocument = isImage;
+    state.forceOcrPages.clear();
+
     // Create identifier for saving reading state & progress per document
     state.pdfIdentifier = `audioleaf_v2_${file.name.replace(/\s+/g, '_')}_${file.size}`;
-    
+
     hideError();
-    loadPDF(file);
+    if (isImage) {
+        loadImageDocument(file);
+    } else {
+        loadPDF(file);
+    }
+}
+
+// Direct Image / Photo Document Loading
+async function loadImageDocument(file) {
+    try {
+        showLoadingStatus();
+        updateLoadingStatus('🖼️ Loading photo for enhanced OCR...');
+
+        const objectUrl = URL.createObjectURL(file);
+        state.imageObjectUrl = objectUrl;
+
+        const img = new Image();
+        img.src = objectUrl;
+        await img.decode();
+
+        state.imageSource = img;
+        state.pdf = { numPages: 1 };
+        state.totalPages = 1;
+        state.pageCache.clear();
+        state.editedSentencesByPage = {};
+        state.lineFrequencyMap = {};
+
+        restoreProgressAndNotes();
+        state.currentPage = 1;
+
+        hideLoadingStatus();
+        elements.uploadArea.classList.add('hidden');
+        elements.reader.classList.remove('hidden');
+
+        await goToPage(1);
+    } catch (err) {
+        console.error('Error loading image:', err);
+        setLoadingError('Could not load this image file. Please try another photo.');
+    }
 }
 
 // PDF.js loading operation
@@ -496,22 +575,31 @@ async function renderPageCanvas(pageNumber) {
     
     state.isRendering = true;
     try {
-        const page = await state.pdf.getPage(pageNumber);
-        const viewport = page.getViewport({ scale: state.scale });
-        
         const canvas = elements.pdfCanvas;
         const context = canvas.getContext('2d');
-        canvas.height = viewport.height;
-        canvas.width = viewport.width;
-        
-        const renderContext = {
-            canvasContext: context,
-            viewport: viewport
-        };
-        
-        state.renderTask = page.render(renderContext);
-        await state.renderTask.promise;
-        state.renderTask = null;
+
+        if (state.isImageDocument && state.imageSource) {
+            const img = state.imageSource;
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * state.scale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * state.scale));
+            context.imageSmoothingEnabled = true;
+            context.imageSmoothingQuality = 'high';
+            context.drawImage(img, 0, 0, canvas.width, canvas.height);
+        } else {
+            const page = await state.pdf.getPage(pageNumber);
+            const viewport = page.getViewport({ scale: state.scale });
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            const renderContext = {
+                canvasContext: context,
+                viewport: viewport
+            };
+
+            state.renderTask = page.render(renderContext);
+            await state.renderTask.promise;
+            state.renderTask = null;
+        }
     } catch (err) {
         if (err.name !== 'RenderingCancelledException') {
             console.error('Canvas render failure:', err);
@@ -566,8 +654,13 @@ async function getPageData(pageNumber) {
     }
     
     // Cache miss: extract page text directly
-    const page = await state.pdf.getPage(pageNumber);
-    const text = await extractPageTextDirect(page, pageNumber);
+    let text;
+    if (state.isImageDocument && state.imageSource) {
+        text = await extractPageTextDirect(null, pageNumber);
+    } else {
+        const page = await state.pdf.getPage(pageNumber);
+        text = await extractPageTextDirect(page, pageNumber);
+    }
     const sentences = splitIntoSentences(text);
     
     // Apply user edits if saved for this page
@@ -599,7 +692,7 @@ function addToPageCache(pageNumber, data) {
 
 // Background prefetch next page
 async function prefetchPage(pageNumber) {
-    if (pageNumber > state.totalPages || state.pageCache.has(pageNumber)) return;
+    if (state.isImageDocument || pageNumber > state.totalPages || state.pageCache.has(pageNumber)) return;
     try {
         const page = await state.pdf.getPage(pageNumber);
         const text = await extractPageTextDirect(page, pageNumber);
@@ -624,6 +717,13 @@ async function prefetchPage(pageNumber) {
 
 // Direct Text Extraction utilizing smart layouts & OCR fallback
 async function extractPageTextDirect(page, pageNumber) {
+    // Direct image / photo upload or user-forced OCR
+    if ((state.isImageDocument && state.imageSource) || state.forceOcrPages.has(pageNumber)) {
+        let ocrText = await performOCR(page, state.imageSource);
+        ocrText = normalizeOcrText(ocrText);
+        return repairHindiOCR(ocrText);
+    }
+
     const textContent = await page.getTextContent();
     let pageText = "";
     
@@ -643,88 +743,644 @@ async function extractPageTextDirect(page, pageNumber) {
     pageText = removeGarbageLines(pageText);
     pageText = cleanHeaderFootersDynamically(pageText, pageNumber);
     
-    // Fallback to OCR if page has no parsed text content
-    if (!pageText.trim() || pageText.length < 20) {
-        console.log(`Page ${pageNumber}: Scanned PDF page detected. Running OCR...`);
-        pageText = await performOCR(page);
-        pageText = cleanForSpeech(pageText);
-        pageText = repairHindiOCR(pageText);
-    }
-    
-    // Fallback to OCR if page text looks corrupted (broken PDF font encoding)
-    if (looksCorrupted(pageText)) {
-        console.log(`Page ${pageNumber}: Broken font encoding detected. Running OCR...`);
-        pageText = await performOCR(page);
-        pageText = cleanForSpeech(pageText);
+    // Fallback to OCR if page has no parsed text content or looks corrupted (broken PDF font encoding)
+    if (!pageText.trim() || pageText.trim().length < 20 || looksCorrupted(pageText)) {
+        const reason = looksCorrupted(pageText) ? 'Broken font encoding' : 'Scanned PDF page';
+        console.log(`Page ${pageNumber}: ${reason} detected. Running enhanced OCR...`);
+        pageText = await performOCR(page, null, pageText);
+        pageText = normalizeOcrText(pageText);
         pageText = repairHindiOCR(pageText);
     }
     
     return pageText;
 }
 
-// Multi-pass OCR with Early Exit optimization
-async function performOCR(page) {
-    const viewport = page.getViewport({ scale: OCR_SCALE });
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    
-    await page.render({
-        canvasContext: context,
-        viewport: viewport
-    }).promise;
-    
-    // OCR Pass 1: Original Canvas
-    const originalResult = await runOCRWithCanvas(canvas, "Original");
-    
-    // EARLY EXIT Optimization: If confidence is high, skip remaining passes
-    if (originalResult.confidence >= OCR_CONFIDENCE_THRESHOLD) {
-        console.log(`OCR Early Exit triggered: confidence ${originalResult.confidence.toFixed(1)}%`);
-        return originalResult.text;
+// Persistent Tesseract worker for fast multi-pass & multi-page OCR
+let ocrWorker = null;
+let ocrWorkerLang = null;
+
+async function getOcrWorker(lang) {
+    if (ocrWorker && ocrWorkerLang === lang) {
+        return ocrWorker;
     }
-    
-    // OCR Pass 2: Grayscale Canvas
-    const grayscaleCanvas = await applyGrayscale(canvas.cloneNode(true));
-    const grayscaleResult = await runOCRWithCanvas(grayscaleCanvas, "Grayscale");
-    
-    // Select best result
-    const winner = originalResult.confidence >= grayscaleResult.confidence ? originalResult : grayscaleResult;
-    console.log(`OCR Winner: ${winner.method} (${winner.confidence.toFixed(1)}% confidence)`);
-    
+    if (ocrWorker) {
+        try {
+            await ocrWorker.reinitialize(lang);
+            ocrWorkerLang = lang;
+            return ocrWorker;
+        } catch (err) {
+            console.warn('Worker reinitialize failed, recreating worker:', err);
+            try { await ocrWorker.terminate(); } catch (e) {}
+            ocrWorker = null;
+            ocrWorkerLang = null;
+        }
+    }
+    const oem = (Tesseract.OEM && Tesseract.OEM.LSTM_ONLY !== undefined) ? Tesseract.OEM.LSTM_ONLY : 1;
+    ocrWorker = await Tesseract.createWorker(lang, oem);
+    ocrWorkerLang = lang;
+    return ocrWorker;
+}
+
+// Map OSD script names or browser locale to Tesseract language codes
+const SCRIPT_TO_TESSERACT = {
+    Latin: 'eng',
+    Devanagari: 'hin+eng',
+    Arabic: 'ara+eng',
+    Cyrillic: 'rus+eng',
+    Han: 'chi_sim+eng',
+    HanS: 'chi_sim+eng',
+    HanT: 'chi_tra+eng',
+    Japanese: 'jpn+eng',
+    Hangul: 'kor+eng',
+    Bengali: 'ben+eng',
+    Tamil: 'tam+eng',
+    Telugu: 'tel+eng',
+    Gujarati: 'guj+eng',
+    Kannada: 'kan+eng',
+    Malayalam: 'mal+eng',
+    Gurmukhi: 'pan+eng',
+    Thai: 'tha+eng',
+    Greek: 'ell+eng',
+    Hebrew: 'heb+eng'
+};
+
+function getBrowserFallbackOcrLang() {
+    const navLang = (navigator.language || 'en').toLowerCase().split('-')[0];
+    const map = {
+        en: 'eng', hi: 'hin+eng', es: 'spa', fr: 'fra', de: 'deu',
+        it: 'ita', pt: 'por', nl: 'nld', pl: 'pol', tr: 'tur',
+        vi: 'vie', id: 'ind', ru: 'rus+eng', uk: 'ukr+eng', ar: 'ara+eng',
+        fa: 'fas+eng', ur: 'urd+eng', he: 'heb+eng', zh: 'chi_sim+eng',
+        ja: 'jpn+eng', ko: 'kor+eng', bn: 'ben+eng', ta: 'tam+eng',
+        te: 'tel+eng', mr: 'mar+eng', gu: 'guj+eng', kn: 'kan+eng',
+        ml: 'mal+eng', pa: 'pan+eng', ne: 'nep+eng', th: 'tha+eng', el: 'ell+eng'
+    };
+    return map[navLang] || 'eng';
+}
+
+async function resolveOcrLanguage(canvas, hintText = '') {
+    if (state.ocrLanguage && state.ocrLanguage !== 'auto') {
+        return state.ocrLanguage;
+    }
+
+    // Check if hintText already reveals a non-Latin script
+    if (hintText) {
+        const detected = detectLanguage(hintText);
+        if (detected !== 'en-US') {
+            const ttsToTess = {
+                'hi-IN': 'hin+eng', 'ar-SA': 'ara+eng', 'bn-IN': 'ben+eng',
+                'ta-IN': 'tam+eng', 'te-IN': 'tel+eng', 'gu-IN': 'guj+eng',
+                'kn-IN': 'kan+eng', 'ml-IN': 'mal+eng', 'pa-IN': 'pan+eng',
+                'zh-CN': 'chi_sim+eng', 'ja-JP': 'jpn+eng', 'ko-KR': 'kor+eng',
+                'ru-RU': 'rus+eng', 'el-GR': 'ell+eng', 'th-TH': 'tha+eng',
+                'he-IL': 'heb+eng'
+            };
+            if (ttsToTess[detected]) return ttsToTess[detected];
+        }
+    }
+
+    // Try Tesseract OSD script detection with a short timeout
+    if (typeof Tesseract.detect === 'function') {
+        try {
+            const osdPromise = Tesseract.detect(canvas);
+            const timeoutPromise = new Promise((_, reject) =>
+                setTimeout(() => reject(new Error('OSD timeout')), 6000)
+            );
+            const osdResult = await Promise.race([osdPromise, timeoutPromise]);
+            const script = osdResult && osdResult.data && osdResult.data.script;
+            const scriptConf = osdResult && osdResult.data && osdResult.data.script_confidence;
+            if (script && SCRIPT_TO_TESSERACT[script] && (scriptConf === undefined || scriptConf > 0.5)) {
+                console.log(`[OCR Auto-Detect] Script detected: ${script} -> ${SCRIPT_TO_TESSERACT[script]}`);
+                if (script === 'Latin') {
+                    // Use browser locale if it's a Latin-script language, otherwise eng
+                    const navLang = (navigator.language || 'en').toLowerCase().split('-')[0];
+                    const latinMap = { es: 'spa', fr: 'fra', de: 'deu', it: 'ita', pt: 'por', nl: 'nld', pl: 'pol', tr: 'tur', vi: 'vie', id: 'ind' };
+                    return latinMap[navLang] || 'eng';
+                }
+                return SCRIPT_TO_TESSERACT[script];
+            }
+        } catch (err) {
+            console.warn('[OCR Auto-Detect] OSD unavailable, using fallback:', err.message);
+        }
+    }
+
+    return getBrowserFallbackOcrLang();
+}
+
+// Render PDF page or Image into a high-res, white-padded working canvas
+async function buildOcrSourceCanvas(page, imageSource) {
+    const padding = 20;
+    let srcWidth, srcHeight;
+    let drawFn;
+
+    if (imageSource) {
+        const w = imageSource.naturalWidth || imageSource.width;
+        const h = imageSource.naturalHeight || imageSource.height;
+        // Upscale small/blurred photos so Tesseract LSTM gets crisp ~2000px width
+        let scale = w < 1800 ? Math.min(2.5, 2000 / Math.max(1, w)) : 1.0;
+        const maxDim = Math.max(w * scale, h * scale);
+        if (maxDim > OCR_MAX_DIMENSION) {
+            scale *= OCR_MAX_DIMENSION / maxDim;
+        }
+        srcWidth = Math.max(1, Math.round(w * scale));
+        srcHeight = Math.max(1, Math.round(h * scale));
+        drawFn = (ctx) => {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(imageSource, padding, padding, srcWidth, srcHeight);
+        };
+    } else {
+        const baseViewport = page.getViewport({ scale: 1.0 });
+        let scale = Math.min(4.0, Math.max(2.5, 2000 / Math.max(1, baseViewport.width)));
+        const maxDim = Math.max(baseViewport.width * scale, baseViewport.height * scale);
+        if (maxDim > OCR_MAX_DIMENSION) {
+            scale *= OCR_MAX_DIMENSION / maxDim;
+        }
+        const viewport = page.getViewport({ scale });
+        srcWidth = Math.round(viewport.width);
+        srcHeight = Math.round(viewport.height);
+        drawFn = async (ctx) => {
+            ctx.save();
+            ctx.translate(padding, padding);
+            await page.render({ canvasContext: ctx, viewport }).promise;
+            ctx.restore();
+        };
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = srcWidth + padding * 2;
+    canvas.height = srcHeight + padding * 2;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await drawFn(ctx);
+    return canvas;
+}
+
+// Multi-pass De-blurring, Column-Splitting & Adaptive OCR Pipeline
+async function performOCR(page, imageSource = null, hintText = '') {
+    const baseCanvas = await buildOcrSourceCanvas(page, imageSource);
+    const lang = await resolveOcrLanguage(baseCanvas, hintText);
+    const w = baseCanvas.width;
+    const h = baseCanvas.height;
+    const baseCtx = baseCanvas.getContext('2d', { willReadFrequently: true });
+    const baseImageData = baseCtx.getImageData(0, 0, w, h);
+
+    // Prepare base luminance grayscale & auto-invert if light text on dark background
+    const rawGray = toLuminanceGray(baseImageData);
+    autoInvertIfDarkBackground(rawGray);
+
+    const windowRadius = Math.max(12, Math.round(Math.min(w, h) / 40));
+    const quickBinary = applyBradleyThreshold(rawGray, w, h, windowRadius, 0.14);
+    const regions = detectPageRegionsForOCR(quickBinary, w, h, state.layoutOverride);
+
+    if (regions.length === 1) {
+        return recognizeGrayRegionWithFallback(rawGray, w, h, lang, quickBinary);
+    }
+
+    console.log(`[OCR Layout] Split page into ${regions.length} regions: ${regions.map(r => r.label).join(', ')}`);
+    const regionTexts = [];
+    for (const reg of regions) {
+        const cropped = cropGrayWithPadding(rawGray, w, h, reg.x, reg.y, reg.w, reg.h, 16);
+        const text = await recognizeGrayRegionWithFallback(cropped.gray, cropped.w, cropped.h, lang, null, reg.label);
+        if (text && text.trim()) {
+            regionTexts.push(text.trim());
+        }
+    }
+    return regionTexts.join('\n\n');
+}
+
+async function recognizeGrayRegionWithFallback(rawGray, w, h, lang, precomputedBinary = null, regionLabel = 'Page') {
+    const candidates = [];
+
+    // Pass 1: Contrast-Stretched + Unsharp Mask (De-blurred Grayscale)
+    const pass1Gray = stretchContrast(rawGray);
+    const pass1Sharpened = applyUnsharpMask(pass1Gray, w, h, 1.6);
+    const pass1Canvas = grayToCanvas(pass1Sharpened, w, h);
+    const pass1Result = await runOCRWithCanvas(pass1Canvas, lang, `${regionLabel} De-blurred Grayscale`);
+    candidates.push(pass1Result);
+
+    if (pass1Result.confidence >= OCR_CONFIDENCE_THRESHOLD && pass1Result.wordCount >= 5) {
+        console.log(`OCR Early Exit (${pass1Result.method}): ${pass1Result.confidence.toFixed(1)}%`);
+        return pass1Result.text;
+    }
+
+    // Pass 2: Sharpened + Bradley-Roth Adaptive Threshold (handles blur, shadows & uneven lighting)
+    let pass2Binary;
+    if (precomputedBinary) {
+        pass2Binary = precomputedBinary;
+    } else {
+        const pass2Sharpened = applyUnsharpMask(rawGray, w, h, 2.0);
+        const windowRadius = Math.max(12, Math.round(Math.min(w, h) / 40));
+        pass2Binary = applyBradleyThreshold(pass2Sharpened, w, h, windowRadius, 0.14);
+    }
+    const pass2Canvas = grayToCanvas(pass2Binary, w, h);
+    const pass2Result = await runOCRWithCanvas(pass2Canvas, lang, `${regionLabel} Adaptive Threshold`);
+    candidates.push(pass2Result);
+
+    if (pass2Result.confidence >= 84.0 && pass2Result.wordCount >= 5) {
+        console.log(`OCR Early Exit (${pass2Result.method}): ${pass2Result.confidence.toFixed(1)}%`);
+        return pass2Result.text;
+    }
+
+    // Pass 3: Strong De-blur + Otsu Binarization (for heavily blurred or low-contrast photos)
+    const bestSoFar = selectBestOcrCandidate(candidates);
+    if (bestSoFar.confidence < 75.0 || bestSoFar.wordCount < 3) {
+        const stretched = stretchContrast(rawGray, 0.03, 0.97);
+        const strongSharp = applyUnsharpMask(applyUnsharpMask(stretched, w, h, 1.5), w, h, 1.5);
+        const pass3Binary = applyOtsuThreshold(strongSharp);
+        const pass3Canvas = grayToCanvas(pass3Binary, w, h);
+        const pass3Result = await runOCRWithCanvas(pass3Canvas, lang, `${regionLabel} Strong De-blur Otsu`);
+        candidates.push(pass3Result);
+    }
+
+    const winner = selectBestOcrCandidate(candidates);
+    console.log(`OCR Winner [${lang}]: ${winner.method} (${winner.confidence.toFixed(1)}% conf, ${winner.wordCount} words)`);
     return winner.text;
 }
 
-async function runOCRWithCanvas(canvas, methodName) {
-    const result = await Tesseract.recognize(canvas, "eng+hin");
+function detectPageRegionsForOCR(binaryGray, w, h, layoutOverride = 'auto') {
+    if (layoutOverride === 'single' || w < 300 || h < 200) {
+        return [{ x: 0, y: 0, w, h, label: 'full' }];
+    }
+
+    const yStart = Math.floor(h * 0.18);
+    const yEnd = Math.floor(h * 0.95);
+    const sampleH = Math.max(1, yEnd - yStart);
+
+    // Count dark pixels per column in the main body band
+    const colDark = new Uint32Array(w);
+    let leftInk = 0;
+    let rightInk = 0;
+    const midX = Math.floor(w / 2);
+
+    for (let y = yStart; y < yEnd; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+            if (binaryGray[row + x] === 0) {
+                colDark[x]++;
+                if (x < midX - 20) leftInk++;
+                else if (x > midX + 20) rightInk++;
+            }
+        }
+    }
+
+    const halfArea = Math.max(1, (w * 0.45) * sampleH);
+    const hasBothHalves = (leftInk / halfArea > 0.004) && (rightInk / halfArea > 0.004);
+    if (!hasBothHalves && layoutOverride !== 'two') {
+        return [{ x: 0, y: 0, w, h, label: 'full' }];
+    }
+
+    // Search center 36%-64% for a vertical gutter window (allowing a thin 1-4px divider rule)
+    const searchLeft = Math.floor(w * 0.36);
+    const searchRight = Math.floor(w * 0.64);
+    const gutterWin = Math.max(10, Math.round(w * 0.012));
+    const maxNoiseRows = Math.max(4, Math.floor(sampleH * 0.025));
+
+    let bestGutterX = -1;
+    let bestScore = Infinity;
+
+    for (let x = searchLeft; x <= searchRight - gutterWin; x++) {
+        let emptyCols = 0;
+        let windowInk = 0;
+        for (let dx = 0; dx < gutterWin; dx++) {
+            const c = colDark[x + dx];
+            windowInk += c;
+            if (c <= maxNoiseRows) emptyCols++;
+        }
+        // Must have mostly empty columns (tolerates a 1-4px vertical rule inside the gutter)
+        const isCleanGutter = emptyCols >= Math.max(6, gutterWin - 4);
+        if ((isCleanGutter || layoutOverride === 'two') && windowInk < bestScore) {
+            bestScore = windowInk;
+            bestGutterX = x + Math.floor(gutterWin / 2);
+        }
+    }
+
+    if (bestGutterX === -1) {
+        return [{ x: 0, y: 0, w, h, label: 'full' }];
+    }
+
+    // Check top 35% of the page for full-width titles/headers spanning across bestGutterX
+    const headerScanEnd = Math.floor(h * 0.35);
+    const halfCheck = Math.max(10, Math.round(w * 0.01));
+    const gLeft = Math.max(0, bestGutterX - halfCheck);
+    const gRight = Math.min(w - 1, bestGutterX + halfCheck);
+    let lastHeaderRow = -1;
+
+    for (let y = 0; y < headerScanEnd; y++) {
+        const row = y * w;
+        let darkInGutter = 0;
+        for (let x = gLeft; x <= gRight; x++) {
+            if (binaryGray[row + x] === 0) darkInGutter++;
+        }
+        // > 6 dark pixels across the gutter band indicates text spanning across columns (not a thin rule)
+        if (darkInGutter >= 6) {
+            lastHeaderRow = y;
+        }
+    }
+
+    // Snap splitY to a clean whitespace row just below lastHeaderRow
+    let splitY = 0;
+    if (lastHeaderRow > 20) {
+        splitY = Math.min(h - 40, lastHeaderRow + 8);
+        for (let y = lastHeaderRow + 1; y < Math.min(h - 40, lastHeaderRow + 30); y++) {
+            const row = y * w;
+            let rowInk = 0;
+            for (let x = Math.floor(w * 0.1); x < Math.floor(w * 0.9); x++) {
+                if (binaryGray[row + x] === 0) rowInk++;
+            }
+            if (rowInk <= 3) {
+                splitY = y;
+                break;
+            }
+        }
+    }
+
+    if (splitY > 25 && (h - splitY) > 80) {
+        return [
+            { x: 0, y: 0, w, h: splitY, label: 'header' },
+            { x: 0, y: splitY, w: bestGutterX, h: h - splitY, label: 'left-col' },
+            { x: bestGutterX, y: splitY, w: w - bestGutterX, h: h - splitY, label: 'right-col' }
+        ];
+    }
+
+    return [
+        { x: 0, y: 0, w: bestGutterX, h, label: 'left-col' },
+        { x: bestGutterX, y: 0, w: w - bestGutterX, h, label: 'right-col' }
+    ];
+}
+
+function cropGrayWithPadding(gray, srcW, srcH, rx, ry, rw, rh, padding = 16) {
+    const outW = rw + padding * 2;
+    const outH = rh + padding * 2;
+    const out = new Uint8ClampedArray(outW * outH);
+    out.fill(255);
+    for (let y = 0; y < rh; y++) {
+        const sy = ry + y;
+        if (sy < 0 || sy >= srcH) continue;
+        const srcRow = sy * srcW;
+        const dstRow = (y + padding) * outW + padding;
+        for (let x = 0; x < rw; x++) {
+            const sx = rx + x;
+            if (sx >= 0 && sx < srcW) {
+                out[dstRow + x] = gray[srcRow + sx];
+            }
+        }
+    }
+    return { gray: out, w: outW, h: outH };
+}
+
+function selectBestOcrCandidate(candidates) {
+    return candidates.reduce((best, cur) => (cur.score > best.score ? cur : best), candidates[0]);
+}
+
+async function runOCRWithCanvas(canvas, lang, methodName) {
+    const worker = await getOcrWorker(lang);
+    const result = await worker.recognize(canvas);
     let totalConfidence = 0;
     let confidenceCount = 0;
-    
+
     if (result.data && result.data.words) {
         result.data.words.forEach(word => {
-            if (word.confidence !== undefined) {
+            if (word.confidence !== undefined && word.text && word.text.trim().length > 0) {
                 totalConfidence += word.confidence;
                 confidenceCount++;
             }
         });
     }
+
+    // Filter out low-confidence illustration/drawing noise lines when line metadata is present
+    let text = (result.data && result.data.text) ? result.data.text : '';
+    if (result.data && Array.isArray(result.data.lines) && result.data.lines.length > 0) {
+        const cleanLines = result.data.lines
+            .filter(line => {
+                const lt = (line.text || '').trim();
+                if (!lt) return false;
+                if (!/[\p{L}\p{N}]/u.test(lt)) return false;
+                const letterCount = (lt.match(/[\p{L}]/gu) || []).length;
+                if (line.confidence !== undefined && line.confidence < 30 && letterCount < 2) {
+                    return false;
+                }
+                return true;
+            })
+            .map(line => line.text.trim());
+        if (cleanLines.length > 0) {
+            text = cleanLines.join('\n');
+        }
+    }
+
     const avgConfidence = confidenceCount > 0 ? (totalConfidence / confidenceCount) : 0;
+    const validChars = text.replace(/\s+/g, '').length;
+    // Score combines confidence with actual extracted text volume so 1-char noise can't win
+    const score = avgConfidence * Math.log10(Math.max(10, validChars + 10));
+
     return {
-        text: result.data.text,
+        text,
         confidence: avgConfidence,
+        wordCount: confidenceCount,
+        score,
         method: methodName
     };
 }
 
-async function applyGrayscale(canvas) {
-    const ctx = canvas.getContext("2d");
-    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+// --- Pure-JS Canvas Image Preprocessing Filters for Blurred / Unevenly Lit Photos ---
+
+function toLuminanceGray(imageData) {
     const data = imageData.data;
-    for (let i = 0; i < data.length; i += 4) {
-        const avg = (data[i] + data[i + 1] + data[i + 2]) / 3;
-        data[i] = data[i + 1] = data[i + 2] = avg;
+    const len = imageData.width * imageData.height;
+    const gray = new Uint8ClampedArray(len);
+    for (let i = 0, p = 0; i < len; i++, p += 4) {
+        gray[i] = Math.round(0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2]);
     }
-    ctx.putImageData(imageData, 0, 0);
+    return gray;
+}
+
+function autoInvertIfDarkBackground(gray) {
+    let sum = 0;
+    const step = Math.max(1, Math.floor(gray.length / 10000));
+    let count = 0;
+    for (let i = 0; i < gray.length; i += step) {
+        sum += gray[i];
+        count++;
+    }
+    const mean = sum / Math.max(1, count);
+    if (mean < 105) {
+        for (let i = 0; i < gray.length; i++) {
+            gray[i] = 255 - gray[i];
+        }
+    }
+    return gray;
+}
+
+function stretchContrast(gray, lowPct = 0.02, highPct = 0.98) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+
+    const total = gray.length;
+    const lowTarget = total * lowPct;
+    const highTarget = total * highPct;
+
+    let cum = 0;
+    let minVal = 0;
+    for (let v = 0; v < 256; v++) {
+        cum += hist[v];
+        if (cum >= lowTarget) { minVal = v; break; }
+    }
+
+    cum = 0;
+    let maxVal = 255;
+    for (let v = 255; v >= 0; v--) {
+        cum += hist[v];
+        if (total - cum <= highTarget) { maxVal = v; break; }
+    }
+
+    const out = new Uint8ClampedArray(gray.length);
+    const range = maxVal - minVal;
+    if (range <= 5) {
+        out.set(gray);
+        return out;
+    }
+    const scale = 255 / range;
+    for (let i = 0; i < gray.length; i++) {
+        const val = (gray[i] - minVal) * scale;
+        out[i] = val < 0 ? 0 : (val > 255 ? 255 : val);
+    }
+    return out;
+}
+
+function gaussianBlur5x5(gray, w, h) {
+    // Separable 5-tap [1, 4, 6, 4, 1] / 16 kernel
+    const temp = new Float32Array(w * h);
+    const out = new Uint8ClampedArray(w * h);
+
+    for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+            const x0 = x > 1 ? x - 2 : 0;
+            const x1 = x > 0 ? x - 1 : 0;
+            const x3 = x + 1 < w ? x + 1 : w - 1;
+            const x4 = x + 2 < w ? x + 2 : w - 1;
+            temp[row + x] = (
+                gray[row + x0] +
+                4 * gray[row + x1] +
+                6 * gray[row + x] +
+                4 * gray[row + x3] +
+                gray[row + x4]
+            ) * 0.0625;
+        }
+    }
+
+    for (let y = 0; y < h; y++) {
+        const y0 = (y > 1 ? y - 2 : 0) * w;
+        const y1 = (y > 0 ? y - 1 : 0) * w;
+        const y2 = y * w;
+        const y3 = (y + 1 < h ? y + 1 : h - 1) * w;
+        const y4 = (y + 2 < h ? y + 2 : h - 1) * w;
+        for (let x = 0; x < w; x++) {
+            out[y2 + x] = (
+                temp[y0 + x] +
+                4 * temp[y1 + x] +
+                6 * temp[y2 + x] +
+                4 * temp[y3 + x] +
+                temp[y4 + x]
+            ) * 0.0625;
+        }
+    }
+    return out;
+}
+
+function applyUnsharpMask(gray, w, h, amount = 1.6) {
+    const blurred = gaussianBlur5x5(gray, w, h);
+    const out = new Uint8ClampedArray(gray.length);
+    for (let i = 0; i < gray.length; i++) {
+        const val = gray[i] + amount * (gray[i] - blurred[i]);
+        out[i] = val < 0 ? 0 : (val > 255 ? 255 : val);
+    }
+    return out;
+}
+
+function applyBradleyThreshold(gray, w, h, radius = 15, t = 0.14) {
+    const integral = new Float64Array(w * h);
+    for (let y = 0; y < h; y++) {
+        let rowSum = 0;
+        const row = y * w;
+        const prevRow = (y - 1) * w;
+        for (let x = 0; x < w; x++) {
+            rowSum += gray[row + x];
+            integral[row + x] = y === 0 ? rowSum : integral[prevRow + x] + rowSum;
+        }
+    }
+
+    const out = new Uint8ClampedArray(w * h);
+    const factor = 1.0 - t;
+    for (let y = 0; y < h; y++) {
+        const y1 = Math.max(0, y - radius);
+        const y2 = Math.min(h - 1, y + radius);
+        const row = y * w;
+        for (let x = 0; x < w; x++) {
+            const x1 = Math.max(0, x - radius);
+            const x2 = Math.min(w - 1, x + radius);
+            const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+
+            let sum = integral[y2 * w + x2];
+            if (x1 > 0) sum -= integral[y2 * w + (x1 - 1)];
+            if (y1 > 0) sum -= integral[(y1 - 1) * w + x2];
+            if (x1 > 0 && y1 > 0) sum += integral[(y1 - 1) * w + (x1 - 1)];
+
+            out[row + x] = (gray[row + x] * count) < (sum * factor) ? 0 : 255;
+        }
+    }
+    return out;
+}
+
+function applyOtsuThreshold(gray) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < gray.length; i++) hist[gray[i]]++;
+
+    const total = gray.length;
+    let sum = 0;
+    for (let i = 0; i < 256; i++) sum += i * hist[i];
+
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = 0;
+    let threshold = 128;
+
+    for (let t = 0; t < 256; t++) {
+        wB += hist[t];
+        if (wB === 0) continue;
+        const wF = total - wB;
+        if (wF === 0) break;
+        sumB += t * hist[t];
+        const mB = sumB / wB;
+        const mF = (sum - sumB) / wF;
+        const varBetween = wB * wF * (mB - mF) * (mB - mF);
+        if (varBetween > maxVar) {
+            maxVar = varBetween;
+            threshold = t;
+        }
+    }
+
+    const out = new Uint8ClampedArray(gray.length);
+    for (let i = 0; i < gray.length; i++) {
+        out[i] = gray[i] <= threshold ? 0 : 255;
+    }
+    return out;
+}
+
+function grayToCanvas(gray, w, h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    const imgData = ctx.createImageData(w, h);
+    const data = imgData.data;
+    for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
+        const v = gray[i];
+        data[p] = data[p + 1] = data[p + 2] = v;
+        data[p + 3] = 255;
+    }
+    ctx.putImageData(imgData, 0, 0);
     return canvas;
 }
 
@@ -973,13 +1629,14 @@ function speakSentence(index) {
     // Language detection to adapt speaking voice
     const lang = detectLanguage(sentenceText);
     utterance.lang = lang;
-    
-    // Voice selection setup
-    if (lang === "hi-IN") {
-        const hindiVoice = state.voices.find(v => v.lang.startsWith("hi"));
-        utterance.voice = hindiVoice || state.selectedVoice;
-    } else {
+
+    // Voice selection setup: match detected language if different from selected voice
+    const langPrefix = lang.split('-')[0].toLowerCase();
+    if (state.selectedVoice && state.selectedVoice.lang.toLowerCase().startsWith(langPrefix)) {
         utterance.voice = state.selectedVoice;
+    } else {
+        const matchedVoice = state.voices.find(v => v.lang.toLowerCase().startsWith(langPrefix));
+        utterance.voice = matchedVoice || state.selectedVoice;
     }
     
     utterance.rate = state.speechRate;
@@ -1650,6 +2307,7 @@ function loadSettings() {
             state.highlightColor = s.highlightColor || 'yellow';
             state.readingWidth = s.readingWidth || 'medium';
             state.layoutOverride = s.layoutOverride || 'auto';
+            state.ocrLanguage = s.ocrLanguage || 'auto';
             state.speechRate = s.speechRate || 1.0;
         } catch (e) {
             console.error('Error loading settings:', e);
@@ -1665,6 +2323,7 @@ function loadSettings() {
     
     elements.autoScrollToggle.checked = state.autoScroll;
     elements.pdfLayoutSelect.value = state.layoutOverride;
+    if (elements.ocrLangSelect) elements.ocrLangSelect.value = state.ocrLanguage;
     elements.speedSlider.value = state.speechRate;
     elements.speedValue.textContent = `${state.speechRate.toFixed(1)}x`;
 }
@@ -1678,6 +2337,7 @@ function saveSettings() {
         highlightColor: state.highlightColor,
         readingWidth: state.readingWidth,
         layoutOverride: state.layoutOverride,
+        ocrLanguage: state.ocrLanguage,
         speechRate: state.speechRate
     };
     localStorage.setItem('audioleaf_settings_v2', JSON.stringify(settings));
@@ -1691,6 +2351,7 @@ function resetSettingsToDefault() {
     state.highlightColor = 'yellow';
     state.readingWidth = 'medium';
     state.layoutOverride = 'auto';
+    state.ocrLanguage = 'auto';
     state.speechRate = 1.0;
     
     saveSettings();
@@ -1744,26 +2405,64 @@ function setHighlightColor(color) {
     saveSettings();
 }
 
-// Double column text processing logic
+// Double column text processing logic (handles full-width headers + split columns)
 function extractTwoColumnText(textContent) {
     const items = textContent.items;
     if (items.length === 0) return "";
-    
-    // Sort items roughly by top y-coordinates to find min/max x margins
+
     const xs = items.map(item => item.transform[4]);
+    const ends = items.map(item => item.transform[4] + (item.width || 0));
     const min = Math.min(...xs);
-    const max = Math.max(...xs);
+    const max = Math.max(...ends);
     const middle = (min + max) / 2;
-    
-    // Separate items based on middle coordinate
-    const leftColumnItems = items.filter(item => item.transform[4] < middle);
-    const rightColumnItems = items.filter(item => item.transform[4] >= middle);
-    
-    // Rebuild text separately and join
-    const leftText = rebuildTextLines({ items: leftColumnItems });
-    const rightText = rebuildTextLines({ items: rightColumnItems });
-    
-    return leftText + "\n\n" + rightText;
+
+    // Group items by y-band to detect full-width rows (e.g. centered titles) vs split-column rows
+    const rowsMap = new Map();
+    items.forEach(item => {
+        if (!item.str || !item.str.trim()) return;
+        const y = Math.round(item.transform[5] / 4) * 4;
+        if (!rowsMap.has(y)) rowsMap.set(y, []);
+        rowsMap.get(y).push(item);
+    });
+
+    const sortedYs = Array.from(rowsMap.keys()).sort((a, b) => b - a);
+    const segments = [];
+    let leftCol = [];
+    let rightCol = [];
+
+    const flushColumns = () => {
+        if (leftCol.length > 0 || rightCol.length > 0) {
+            const leftText = rebuildTextLines({ items: leftCol });
+            const rightText = rebuildTextLines({ items: rightCol });
+            const combined = [leftText.trim(), rightText.trim()].filter(Boolean).join("\n\n");
+            if (combined) segments.push(combined);
+            leftCol = [];
+            rightCol = [];
+        }
+    };
+
+    for (const y of sortedYs) {
+        const rowItems = rowsMap.get(y).sort((a, b) => a.transform[4] - b.transform[4]);
+        // Check if any single item spans across the middle gutter, or if centered text sits across middle
+        const spansMiddle = rowItems.some(it => {
+            const start = it.transform[4];
+            const end = start + (it.width || 0);
+            return start < middle - 8 && end > middle + 8;
+        });
+
+        if (spansMiddle) {
+            flushColumns();
+            segments.push(rebuildTextLines({ items: rowItems }).trim());
+        } else {
+            rowItems.forEach(it => {
+                if (it.transform[4] < middle) leftCol.push(it);
+                else rightCol.push(it);
+            });
+        }
+    }
+    flushColumns();
+
+    return segments.filter(Boolean).join("\n\n");
 }
 
 // Single column smart layout text extraction
@@ -1774,9 +2473,11 @@ function extractSmartLayoutText(textContent) {
     items.forEach(item => {
         const x = item.transform[4];
         const y = Math.round(item.transform[5] / 3) * 3;
+        const fontSize = Math.abs(item.transform[0]) || Math.abs(item.transform[3]) || 12;
+        const width = item.width || 0;
         
         if (!rows[y]) rows[y] = [];
-        rows[y].push({ text: item.str, x });
+        rows[y].push({ text: item.str, x, width, fontSize });
     });
     
     const sortedY = Object.keys(rows).map(Number).sort((a, b) => b - a);
@@ -1785,9 +2486,22 @@ function extractSmartLayoutText(textContent) {
     sortedY.forEach(y => {
         const row = rows[y];
         row.sort((a, b) => a.x - b.x);
-        const line = row.map(r => r.text).join("");
+        let line = "";
+        let prevEnd = null;
+        for (const r of row) {
+            if (!r.text) continue;
+            if (prevEnd !== null) {
+                const gap = r.x - prevEnd;
+                const spaceThreshold = Math.max(1.5, r.fontSize * 0.18);
+                if (gap > spaceThreshold && !line.endsWith(' ') && !r.text.startsWith(' ')) {
+                    line += ' ';
+                }
+            }
+            line += r.text;
+            prevEnd = r.x + r.width;
+        }
         
-        if (line.length < 40) {
+        if (line.trim().length < 40) {
             finalText += line + "\n\n";
         } else {
             finalText += line + "\n";
@@ -1799,7 +2513,7 @@ function extractSmartLayoutText(textContent) {
 
 // Rebuild line strings by sorting items coordinates
 function rebuildTextLines(textContent) {
-    const items = textContent.items.sort((a, b) => {
+    const items = [...textContent.items].sort((a, b) => {
         const yDiff = b.transform[5] - a.transform[5];
         if (Math.abs(yDiff) > 5) return yDiff;
         return a.transform[4] - b.transform[4];
@@ -1807,14 +2521,28 @@ function rebuildTextLines(textContent) {
     
     let text = "";
     let previousY = null;
+    let prevEnd = null;
     
     items.forEach(item => {
+        if (!item.str) return;
+        const x = item.transform[4];
         const y = item.transform[5];
+        const fontSize = Math.abs(item.transform[0]) || Math.abs(item.transform[3]) || 12;
+        const width = item.width || 0;
+
         if (previousY !== null && Math.abs(y - previousY) > 5) {
             text += "\n";
+            prevEnd = null;
+        } else if (prevEnd !== null) {
+            const gap = x - prevEnd;
+            const spaceThreshold = Math.max(1.5, fontSize * 0.18);
+            if (gap > spaceThreshold && !text.endsWith(' ') && !item.str.startsWith(' ')) {
+                text += " ";
+            }
         }
-        text += item.str + " ";
+        text += item.str;
         previousY = y;
+        prevEnd = x + width;
     });
     
     return text;
@@ -1836,27 +2564,72 @@ function detectTwoColumnLayout(textContent) {
     return (left > 40 && right > 40 && ratio > 0.5);
 }
 
-// Sentence splitting utilizing regex punctuation maps
+// Sentence splitting supporting Latin, Indic, Arabic, CJK, and paragraph breaks
 function splitIntoSentences(text) {
-    const sentenceRegex = /[.!?।॥]+[\s\n]+/g;
-    const list = text.split(sentenceRegex).filter(s => s.trim().length > 0);
-    const matches = text.match(sentenceRegex) || [];
-    
-    return list.map((sentence, index) => {
-        const punctuation = matches[index] || '';
-        return (sentence.trim() + punctuation).trim();
-    });
+    if (!text || !text.trim()) return [];
+    const normalized = text.replace(/\r\n/g, '\n');
+    const paragraphs = normalized.split(/\n{2,}/).map(p => p.trim()).filter(Boolean);
+    const sentences = [];
+    const sentenceRegex = /([.!?।॥؟۔]+[\s\n]+|[。！？]+[\s\n]*)/g;
+
+    for (const para of paragraphs) {
+        const parts = para.split(sentenceRegex);
+        for (let i = 0; i < parts.length; i += 2) {
+            const body = (parts[i] || '').trim();
+            const punct = (parts[i + 1] || '').trim();
+            const combined = (body + punct).trim();
+            if (combined.length > 0) {
+                sentences.push(combined);
+            }
+        }
+    }
+    return sentences;
 }
 
-// Text cleaners
+// Text cleaners & multi-script detection
 function looksCorrupted(text) {
-    const weirdMatches = text.match(/[ÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞß∑§]/g);
-    const count = weirdMatches ? weirdMatches.length : 0;
-    return count > text.length * 0.04;
+    if (!text || !text.trim()) return false;
+    const compact = text.replace(/\s+/g, '');
+    if (compact.length === 0) return false;
+
+    // Unicode replacement chars or ASCII control chars (excluding tab/newline) indicate broken font encoding
+    const replacementCount = (compact.match(/[\uFFFD\u0000-\u0008\u000E-\u001F]/g) || []).length;
+    if (replacementCount > compact.length * 0.02) return true;
+
+    // Private-use area glyphs (broken custom symbol font mappings)
+    const puaCount = (compact.match(/[\uE000-\uF8FF]/g) || []).length;
+    if (puaCount > compact.length * 0.05) return true;
+
+    // Check if text has almost no valid Unicode letters/digits despite having many characters
+    const validLetterCount = (compact.match(/[\p{L}\p{N}]/gu) || []).length;
+    if (compact.length >= 25 && validLetterCount < compact.length * 0.35) return true;
+
+    return false;
 }
 
 function detectLanguage(text) {
-    if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
+    if (!text) return "en-US";
+    if (/[\u0900-\u097F]/.test(text)) return "hi-IN"; // Devanagari (Hindi/Marathi/Nepali)
+    if (/[\u0600-\u06FF\u0750-\u077F]/.test(text)) return "ar-SA"; // Arabic/Persian/Urdu
+    if (/[\u0980-\u09FF]/.test(text)) return "bn-IN"; // Bengali
+    if (/[\u0B80-\u0BFF]/.test(text)) return "ta-IN"; // Tamil
+    if (/[\u0C00-\u0C7F]/.test(text)) return "te-IN"; // Telugu
+    if (/[\u0A80-\u0AFF]/.test(text)) return "gu-IN"; // Gujarati
+    if (/[\u0C80-\u0CFF]/.test(text)) return "kn-IN"; // Kannada
+    if (/[\u0D00-\u0D7F]/.test(text)) return "ml-IN"; // Malayalam
+    if (/[\u0A00-\u0A7F]/.test(text)) return "pa-IN"; // Gurmukhi (Punjabi)
+    if (/[\u3040-\u309F\u30A0-\u30FF]/.test(text)) return "ja-JP"; // Japanese Hiragana/Katakana
+    if (/[\uAC00-\uD7AF\u1100-\u11FF]/.test(text)) return "ko-KR"; // Korean Hangul
+    if (/[\u4E00-\u9FFF]/.test(text)) return "zh-CN"; // Chinese Han
+    if (/[\u0400-\u04FF]/.test(text)) return "ru-RU"; // Cyrillic
+    if (/[\u0370-\u03FF]/.test(text)) return "el-GR"; // Greek
+    if (/[\u0E00-\u0E7F]/.test(text)) return "th-TH"; // Thai
+    if (/[\u0590-\u05FF]/.test(text)) return "he-IL"; // Hebrew
+    if (/[ăâđêôơưĂÂĐÊÔƠƯ]/.test(text)) return "vi-VN"; // Vietnamese
+    if (/[äöüßÄÖÜ]/.test(text)) return "de-DE"; // German
+    if (/[éèêëàâçîïôûùüÿœæÉÈÊËÀÂÇÎÏÔÛÙÜŸŒÆ]/.test(text)) return "fr-FR"; // French
+    if (/[ñ¿¡áéíóúüÑÁÉÍÓÚÜ]/.test(text)) return "es-ES"; // Spanish
+    if (/[ãõçáéíóúâêôÃÕÇÁÉÍÓÚÂÊÔ]/.test(text)) return "pt-PT"; // Portuguese
     return "en-US";
 }
 
@@ -1908,6 +2681,16 @@ function removeBookHeaders(text) {
         .join("\n");
 }
 
+function normalizeOcrText(text) {
+    return text
+        .replace(/\u0000/g, "")
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .replace(/\r\n/g, "\n")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
 function cleanForSpeech(text) {
     return text.replace(/\u0000/g, "").replace(/[\u200B-\u200D\uFEFF]/g, "").replace(/\s+/g, " ").trim();
 }
@@ -1926,9 +2709,9 @@ function removeGarbageLines(text) {
         .split("\n")
         .filter(line => {
             const cleaned = line.trim();
-            if (cleaned.length < 3) return false;
-            if (/^[A-Z\s]{5,}$/.test(cleaned)) return false;
-            return true;
+            if (!cleaned) return false;
+            // Keep any line that contains at least one Unicode letter or digit
+            return /[\p{L}\p{N}]/u.test(cleaned);
         })
         .join("\n");
 }

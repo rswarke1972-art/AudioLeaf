@@ -50,7 +50,7 @@
                 </div>
                 
                 <!-- Upload Area -->
-                <div class="upload-area" id="uploadArea" tabindex="0" aria-label="Upload PDF Area. Drag and drop PDF files here, or press enter to choose a file.">
+                <div class="upload-area" id="uploadArea" tabindex="0" aria-label="Upload PDF or Photo Area. Drag and drop PDF or image files here, or press enter to choose a file.">
                     <div class="upload-content">
                         <div class="upload-icon-wrapper">
                             <svg class="upload-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -59,12 +59,12 @@
                                 <line x1="12" y1="3" x2="12" y2="15"></line>
                             </svg>
                         </div>
-                        <p class="upload-text">Drag and drop your PDF here</p>
-                        <p class="upload-subtext">or click to browse from your device</p>
-                        <button class="upload-button" id="uploadButton" tabindex="-1">Choose PDF File</button>
+                        <p class="upload-text">Drag and drop your PDF or photo here</p>
+                        <p class="upload-subtext">Supports PDFs &amp; scanned/blurred photos (JPG, PNG, WebP) in any language</p>
+                        <button class="upload-button" id="uploadButton" tabindex="-1">Choose PDF or Photo</button>
                     </div>
                 </div>
-                <input type="file" id="fileInput" accept=".pdf" hidden aria-hidden="true">
+                <input type="file" id="fileInput" accept=".pdf,image/*" hidden aria-hidden="true">
 
                 <!-- Error Message -->
                 <div class="error-message hidden" id="errorMessage" role="alert"></div>
@@ -264,6 +264,15 @@
                                             <input type="text" class="search-input" id="searchInput" placeholder="Search page text...">
                                             <span class="search-match-count" id="searchMatchCount"></span>
                                         </div>
+                                        <button id="reRunOcrBtn" class="bookmark-page-top-btn" title="Force Enhanced De-blur OCR on Current Page" style="margin-right: 0.35rem;">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+                                                <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                                                <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                                                <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                                                <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                                                <line x1="7" y1="12" x2="17" y2="12"></line>
+                                            </svg>
+                                        </button>
                                         <button id="bookmarkPageBtn" class="bookmark-page-top-btn" title="Bookmark current page">
                                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18" id="bookmarkSvg">
                                                 <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
@@ -414,6 +423,48 @@
                                             <option value="auto" selected>Auto-detect Layout (Default)</option>
                                             <option value="single">Force Single Column Layout</option>
                                             <option value="two">Force Two Column Layout</option>
+                                        </select>
+                                    </div>
+
+                                    <!-- OCR Language Selection (Any Language) -->
+                                    <div class="setting-row">
+                                        <label for="ocrLangSelect" class="setting-label">OCR Language (Scanned / Photos)</label>
+                                        <select id="ocrLangSelect" class="select-input">
+                                            <option value="auto" selected>Auto-Detect Script + English</option>
+                                            <option value="eng">English (eng)</option>
+                                            <option value="hin+eng">Hindi + English (hin+eng)</option>
+                                            <option value="hin">Hindi (hin)</option>
+                                            <option value="spa">Spanish (spa)</option>
+                                            <option value="fra">French (fra)</option>
+                                            <option value="deu">German (deu)</option>
+                                            <option value="ita">Italian (ita)</option>
+                                            <option value="por">Portuguese (por)</option>
+                                            <option value="nld">Dutch (nld)</option>
+                                            <option value="pol">Polish (pol)</option>
+                                            <option value="tur">Turkish (tur)</option>
+                                            <option value="vie">Vietnamese (vie)</option>
+                                            <option value="ind">Indonesian (ind)</option>
+                                            <option value="rus+eng">Russian + English (rus+eng)</option>
+                                            <option value="ukr+eng">Ukrainian + English (ukr+eng)</option>
+                                            <option value="ara+eng">Arabic + English (ara+eng)</option>
+                                            <option value="fas+eng">Persian + English (fas+eng)</option>
+                                            <option value="urd+eng">Urdu + English (urd+eng)</option>
+                                            <option value="heb+eng">Hebrew + English (heb+eng)</option>
+                                            <option value="chi_sim+eng">Chinese Simplified + English</option>
+                                            <option value="chi_tra+eng">Chinese Traditional + English</option>
+                                            <option value="jpn+eng">Japanese + English (jpn+eng)</option>
+                                            <option value="kor+eng">Korean + English (kor+eng)</option>
+                                            <option value="ben+eng">Bengali + English (ben+eng)</option>
+                                            <option value="tam+eng">Tamil + English (tam+eng)</option>
+                                            <option value="tel+eng">Telugu + English (tel+eng)</option>
+                                            <option value="mar+eng">Marathi + English (mar+eng)</option>
+                                            <option value="guj+eng">Gujarati + English (guj+eng)</option>
+                                            <option value="kan+eng">Kannada + English (kan+eng)</option>
+                                            <option value="mal+eng">Malayalam + English (mal+eng)</option>
+                                            <option value="pan+eng">Punjabi + English (pan+eng)</option>
+                                            <option value="nep+eng">Nepali + English (nep+eng)</option>
+                                            <option value="tha+eng">Thai + English (tha+eng)</option>
+                                            <option value="ell+eng">Greek + English (ell+eng)</option>
                                         </select>
                                     </div>
 
