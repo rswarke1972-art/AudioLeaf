@@ -949,7 +949,7 @@ async function performOCR(page, imageSource = null, hintText = '') {
         const probeCanvas = grayToCanvas(probeSharp, probeCropped.w, probeCropped.h);
 
         const initialCheck = await runOCRWithCanvas(probeCanvas, lang, 'Auto-Check');
-        if (looksLikeWrongOcrScript(initialCheck.text, initialCheck.confidence)) {
+        if (shouldProbeOtherScripts(initialCheck.text, initialCheck.confidence)) {
             console.log(`[OCR Auto-Probe] '${lang}' produced low-quality/garbled text (${initialCheck.confidence.toFixed(1)}%). Probing other scripts...`);
             const probedLang = await probeBestOcrLanguage(probeCanvas, lang, initialCheck);
             if (probedLang && probedLang !== lang) {
@@ -978,20 +978,32 @@ async function performOCR(page, imageSource = null, hintText = '') {
     return regionTexts.join('\n\n');
 }
 
-function looksLikeWrongOcrScript(text, confidence) {
+function shouldProbeOtherScripts(text, confidence) {
     const compact = (text || '').replace(/\s+/g, '');
-    if (compact.length < 10) return confidence < 65;
-    if (confidence < 72) return true;
+    if (compact.length < 8) return true;
+    // If non-Latin Unicode letters are already present, no need to probe other scripts
+    if (/[\u0900-\u0D7F\u0600-\u06FF\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0E00-\u0E7F\u0590-\u05FF\u0370-\u03FF]/.test(compact)) {
+        return false;
+    }
+    if (confidence < 78) return true;
 
     const weirdSymbols = (compact.match(/[{}\[\]|\\<>~`^$=+*@#]/g) || []).length;
-    if (weirdSymbols >= 4 && weirdSymbols > compact.length * 0.025) return true;
+    if (weirdSymbols >= 3) return true;
 
     const words = (text || '').trim().split(/\s+/).filter(Boolean);
     if (words.length >= 8) {
         const shortWords = words.filter(w => w.length <= 2).length;
-        if (shortWords / words.length > 0.42) return true;
+        if (shortWords / words.length > 0.35) return true;
     }
     return false;
+}
+
+function computeProbeScore(res) {
+    const text = res.text || '';
+    const compact = text.replace(/\s+/g, '');
+    const nonLatinLetters = (compact.match(/[\u0900-\u0D7F\u0600-\u06FF\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0E00-\u0E7F\u0590-\u05FF\u0370-\u03FF]/g) || []).length;
+    const weirdSymbols = (compact.match(/[{}\[\]|\\<>~`^$=+*@#]/g) || []).length;
+    return res.score + (nonLatinLetters * 3.0) - (weirdSymbols * 15.0);
 }
 
 async function probeBestOcrLanguage(probeCanvas, initialLang, initialResult) {
@@ -1000,17 +1012,23 @@ async function probeBestOcrLanguage(probeCanvas, initialLang, initialResult) {
         'tel+eng', 'rus+eng', 'chi_sim+eng', 'jpn+eng', 'kor+eng'
     ].filter(c => c !== initialLang);
 
-    let best = { lang: initialLang, ...initialResult };
+    let best = {
+        lang: initialLang,
+        probeScore: computeProbeScore(initialResult),
+        ...initialResult
+    };
+
     for (const candidateLang of probeCandidates) {
         try {
             const res = await runOCRWithCanvas(probeCanvas, candidateLang, `Probe ${candidateLang}`);
-            const hasLetters = /[\p{L}]/u.test(res.text);
-            if (!hasLetters) continue;
-            if (res.score > best.score && !looksLikeWrongOcrScript(res.text, res.confidence)) {
-                best = { lang: candidateLang, ...res };
+            const compact = (res.text || '').replace(/\s+/g, '');
+            const nonLatinLetters = (compact.match(/[\u0900-\u0D7F\u0600-\u06FF\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\u0E00-\u0E7F\u0590-\u05FF\u0370-\u03FF]/g) || []).length;
+            const probeScore = computeProbeScore(res);
+            if (probeScore > best.probeScore) {
+                best = { lang: candidateLang, probeScore, ...res };
             }
-            // Early stop as soon as we find a clean, confident script match
-            if (res.confidence >= 72 && res.wordCount >= 4 && !looksLikeWrongOcrScript(res.text, res.confidence)) {
+            // Early stop as soon as we see genuine non-Latin script output with decent confidence
+            if (nonLatinLetters >= 12 && res.confidence >= 55) {
                 return candidateLang;
             }
         } catch (err) {
