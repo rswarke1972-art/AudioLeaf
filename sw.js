@@ -1,4 +1,4 @@
-const CACHE_NAME = 'audioleaf-cache-v8';
+const CACHE_NAME = 'audioleaf-cache-v9';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -44,8 +44,11 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
+  const isSameOrigin = new URL(event.request.url).origin === self.location.origin;
+  const fetchOptions = isSameOrigin ? { cache: 'no-cache' } : {};
+
   event.respondWith(
-    fetch(event.request)
+    fetch(event.request, fetchOptions)
       .then((networkResponse) => {
         // If network response is valid, update the cache copy dynamically
         if (networkResponse && networkResponse.status === 200) {

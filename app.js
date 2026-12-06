@@ -142,6 +142,7 @@ function cacheDomElements() {
         readingWidthSelect: document.getElementById('readingWidthSelect'),
         pdfLayoutSelect: document.getElementById('pdfLayoutSelect'),
         ocrLangSelect: document.getElementById('ocrLangSelect'),
+        readerOcrLangSelect: document.getElementById('readerOcrLangSelect'),
         reRunOcrBtn: document.getElementById('reRunOcrBtn'),
         autoScrollToggle: document.getElementById('autoScrollToggle'),
         resetSettingsBtn: document.getElementById('resetSettingsBtn'),
@@ -293,16 +294,23 @@ function setupEventListeners() {
         }
     });
 
+    const handleOcrLangChange = (val) => {
+        state.ocrLanguage = val;
+        state.detectedAutoOcrLang = null;
+        if (elements.ocrLangSelect) elements.ocrLangSelect.value = val;
+        if (elements.readerOcrLangSelect) elements.readerOcrLangSelect.value = val;
+        saveSettings();
+        if (state.pdf) {
+            state.pageCache.clear();
+            loadCurrentPageText();
+        }
+    };
+
     if (elements.ocrLangSelect) {
-        elements.ocrLangSelect.addEventListener('change', (e) => {
-            state.ocrLanguage = e.target.value;
-            state.detectedAutoOcrLang = null;
-            saveSettings();
-            if (state.pdf) {
-                state.pageCache.clear();
-                loadCurrentPageText();
-            }
-        });
+        elements.ocrLangSelect.addEventListener('change', (e) => handleOcrLangChange(e.target.value));
+    }
+    if (elements.readerOcrLangSelect) {
+        elements.readerOcrLangSelect.addEventListener('change', (e) => handleOcrLangChange(e.target.value));
     }
 
     if (elements.reRunOcrBtn) {
@@ -629,7 +637,7 @@ async function loadCurrentPageText() {
     elements.textContent.innerHTML = `
         <div class="placeholder-text" style="display:flex; flex-direction:column; align-items:center; gap:0.5rem;">
             <div class="loading-spinner" style="width:28px; height:28px; border-width:3px; margin:0;"></div>
-            <span>Extracting page text...</span>
+            <span id="ocrStatusLabel">Extracting page text...</span>
         </div>
     `;
     
@@ -762,22 +770,21 @@ async function extractPageTextDirect(page, pageNumber) {
 let ocrWorker = null;
 let ocrWorkerLang = null;
 
+function setOcrStatusLabel(msg) {
+    const el = document.getElementById('ocrStatusLabel');
+    if (el) el.textContent = msg;
+}
+
 async function getOcrWorker(lang) {
     if (ocrWorker && ocrWorkerLang === lang) {
         return ocrWorker;
     }
     if (ocrWorker) {
-        try {
-            await ocrWorker.reinitialize(lang);
-            ocrWorkerLang = lang;
-            return ocrWorker;
-        } catch (err) {
-            console.warn('Worker reinitialize failed, recreating worker:', err);
-            try { await ocrWorker.terminate(); } catch (e) {}
-            ocrWorker = null;
-            ocrWorkerLang = null;
-        }
+        try { await ocrWorker.terminate(); } catch (e) {}
+        ocrWorker = null;
+        ocrWorkerLang = null;
     }
+    setOcrStatusLabel(`Loading OCR engine (${lang})...`);
     const oem = (Tesseract.OEM && Tesseract.OEM.LSTM_ONLY !== undefined) ? Tesseract.OEM.LSTM_ONLY : 1;
     ocrWorker = await Tesseract.createWorker(lang, oem);
     ocrWorkerLang = lang;
@@ -842,31 +849,6 @@ async function resolveOcrLanguage(canvas, hintText = '') {
                 'he-IL': 'heb+eng'
             };
             if (ttsToTess[detected]) return ttsToTess[detected];
-        }
-    }
-
-    // Try Tesseract OSD script detection with a short timeout
-    if (typeof Tesseract.detect === 'function') {
-        try {
-            const osdPromise = Tesseract.detect(canvas);
-            const timeoutPromise = new Promise((_, reject) =>
-                setTimeout(() => reject(new Error('OSD timeout')), 6000)
-            );
-            const osdResult = await Promise.race([osdPromise, timeoutPromise]);
-            const script = osdResult && osdResult.data && osdResult.data.script;
-            const scriptConf = osdResult && osdResult.data && osdResult.data.script_confidence;
-            if (script && SCRIPT_TO_TESSERACT[script] && (scriptConf === undefined || scriptConf > 0.5)) {
-                console.log(`[OCR Auto-Detect] Script detected: ${script} -> ${SCRIPT_TO_TESSERACT[script]}`);
-                if (script === 'Latin') {
-                    // Use browser locale if it's a Latin-script language, otherwise eng
-                    const navLang = (navigator.language || 'en').toLowerCase().split('-')[0];
-                    const latinMap = { es: 'spa', fr: 'fra', de: 'deu', it: 'ita', pt: 'por', nl: 'nld', pl: 'pol', tr: 'tur', vi: 'vie', id: 'ind' };
-                    return latinMap[navLang] || 'eng';
-                }
-                return SCRIPT_TO_TESSERACT[script];
-            }
-        } catch (err) {
-            console.warn('[OCR Auto-Detect] OSD unavailable, using fallback:', err.message);
         }
     }
 
@@ -2416,6 +2398,7 @@ function loadSettings() {
     elements.autoScrollToggle.checked = state.autoScroll;
     elements.pdfLayoutSelect.value = state.layoutOverride;
     if (elements.ocrLangSelect) elements.ocrLangSelect.value = state.ocrLanguage;
+    if (elements.readerOcrLangSelect) elements.readerOcrLangSelect.value = state.ocrLanguage;
     elements.speedSlider.value = state.speechRate;
     elements.speedValue.textContent = `${state.speechRate.toFixed(1)}x`;
 }
