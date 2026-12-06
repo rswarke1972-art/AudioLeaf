@@ -40,6 +40,7 @@ const state = {
     // Layout & OCR Settings
     layoutOverride: 'auto', // auto, single, two
     ocrLanguage: 'auto',    // auto, eng, hin+eng, ara+eng, chi_sim+eng, etc.
+    detectedAutoOcrLang: null,
     isImageDocument: false,
     imageSource: null,
     imageObjectUrl: null,
@@ -295,6 +296,7 @@ function setupEventListeners() {
     if (elements.ocrLangSelect) {
         elements.ocrLangSelect.addEventListener('change', (e) => {
             state.ocrLanguage = e.target.value;
+            state.detectedAutoOcrLang = null;
             saveSettings();
             if (state.pdf) {
                 state.pageCache.clear();
@@ -434,6 +436,7 @@ function processFile(file) {
     }
     state.imageSource = null;
     state.isImageDocument = isImage;
+    state.detectedAutoOcrLang = null;
     state.forceOcrPages.clear();
 
     // Create identifier for saving reading state & progress per document
@@ -822,6 +825,9 @@ async function resolveOcrLanguage(canvas, hintText = '') {
     if (state.ocrLanguage && state.ocrLanguage !== 'auto') {
         return state.ocrLanguage;
     }
+    if (state.detectedAutoOcrLang) {
+        return state.detectedAutoOcrLang;
+    }
 
     // Check if hintText already reveals a non-Latin script
     if (hintText) {
@@ -920,7 +926,7 @@ async function buildOcrSourceCanvas(page, imageSource) {
 // Multi-pass De-blurring, Column-Splitting & Adaptive OCR Pipeline
 async function performOCR(page, imageSource = null, hintText = '') {
     const baseCanvas = await buildOcrSourceCanvas(page, imageSource);
-    const lang = await resolveOcrLanguage(baseCanvas, hintText);
+    let lang = await resolveOcrLanguage(baseCanvas, hintText);
     const w = baseCanvas.width;
     const h = baseCanvas.height;
     const baseCtx = baseCanvas.getContext('2d', { willReadFrequently: true });
@@ -933,6 +939,28 @@ async function performOCR(page, imageSource = null, hintText = '') {
     const windowRadius = Math.max(12, Math.round(Math.min(w, h) / 40));
     const quickBinary = applyBradleyThreshold(rawGray, w, h, windowRadius, 0.14);
     const regions = detectPageRegionsForOCR(quickBinary, w, h, state.layoutOverride);
+
+    // In auto mode, verify that the initial language doesn't produce symbol-soup (e.g. 'eng' on Hindi/Arabic/CJK)
+    if (state.ocrLanguage === 'auto' && !state.detectedAutoOcrLang) {
+        const probeReg = regions.find(r => r.label === 'left-col') || regions[0];
+        const probeH = Math.min(probeReg.h, Math.max(250, Math.round(probeReg.h * 0.45)));
+        const probeCropped = cropGrayWithPadding(rawGray, w, h, probeReg.x, probeReg.y, probeReg.w, probeH, 16);
+        const probeSharp = applyUnsharpMask(stretchContrast(probeCropped.gray), probeCropped.w, probeCropped.h, 1.6);
+        const probeCanvas = grayToCanvas(probeSharp, probeCropped.w, probeCropped.h);
+
+        const initialCheck = await runOCRWithCanvas(probeCanvas, lang, 'Auto-Check');
+        if (looksLikeWrongOcrScript(initialCheck.text, initialCheck.confidence)) {
+            console.log(`[OCR Auto-Probe] '${lang}' produced low-quality/garbled text (${initialCheck.confidence.toFixed(1)}%). Probing other scripts...`);
+            const probedLang = await probeBestOcrLanguage(probeCanvas, lang, initialCheck);
+            if (probedLang && probedLang !== lang) {
+                lang = probedLang;
+                state.detectedAutoOcrLang = probedLang;
+                console.log(`[OCR Auto-Probe] Switched OCR language to '${lang}'`);
+            }
+        } else if (initialCheck.confidence >= 78 && initialCheck.wordCount >= 5) {
+            state.detectedAutoOcrLang = lang;
+        }
+    }
 
     if (regions.length === 1) {
         return recognizeGrayRegionWithFallback(rawGray, w, h, lang, quickBinary);
@@ -948,6 +976,48 @@ async function performOCR(page, imageSource = null, hintText = '') {
         }
     }
     return regionTexts.join('\n\n');
+}
+
+function looksLikeWrongOcrScript(text, confidence) {
+    const compact = (text || '').replace(/\s+/g, '');
+    if (compact.length < 10) return confidence < 65;
+    if (confidence < 72) return true;
+
+    const weirdSymbols = (compact.match(/[{}\[\]|\\<>~`^$=+*@#]/g) || []).length;
+    if (weirdSymbols >= 4 && weirdSymbols > compact.length * 0.025) return true;
+
+    const words = (text || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length >= 8) {
+        const shortWords = words.filter(w => w.length <= 2).length;
+        if (shortWords / words.length > 0.42) return true;
+    }
+    return false;
+}
+
+async function probeBestOcrLanguage(probeCanvas, initialLang, initialResult) {
+    const probeCandidates = [
+        'hin+eng', 'ara+eng', 'ben+eng', 'tam+eng',
+        'tel+eng', 'rus+eng', 'chi_sim+eng', 'jpn+eng', 'kor+eng'
+    ].filter(c => c !== initialLang);
+
+    let best = { lang: initialLang, ...initialResult };
+    for (const candidateLang of probeCandidates) {
+        try {
+            const res = await runOCRWithCanvas(probeCanvas, candidateLang, `Probe ${candidateLang}`);
+            const hasLetters = /[\p{L}]/u.test(res.text);
+            if (!hasLetters) continue;
+            if (res.score > best.score && !looksLikeWrongOcrScript(res.text, res.confidence)) {
+                best = { lang: candidateLang, ...res };
+            }
+            // Early stop as soon as we find a clean, confident script match
+            if (res.confidence >= 72 && res.wordCount >= 4 && !looksLikeWrongOcrScript(res.text, res.confidence)) {
+                return candidateLang;
+            }
+        } catch (err) {
+            console.warn(`[OCR Auto-Probe] Failed probing ${candidateLang}:`, err.message);
+        }
+    }
+    return best.lang;
 }
 
 async function recognizeGrayRegionWithFallback(rawGray, w, h, lang, precomputedBinary = null, regionLabel = 'Page') {
@@ -1158,7 +1228,11 @@ async function runOCRWithCanvas(canvas, lang, methodName) {
                 if (!lt) return false;
                 if (!/[\p{L}\p{N}]/u.test(lt)) return false;
                 const letterCount = (lt.match(/[\p{L}]/gu) || []).length;
+                const symbolCount = lt.replace(/[\p{L}\p{N}\s]/gu, '').length;
                 if (line.confidence !== undefined && line.confidence < 30 && letterCount < 2) {
+                    return false;
+                }
+                if (line.confidence !== undefined && line.confidence < 45 && symbolCount > letterCount) {
                     return false;
                 }
                 return true;
